@@ -13,12 +13,18 @@ repository = "https://github.com/prasenjit-net/weft"
 publish = false
 
 [workspace.dependencies]
+weft-proto = { path = "crates/weft-proto", default-features = false }
 bytes = "1.10"
 http = "1.3"
 thiserror = "2"
 # Legacy zstd formats are off on purpose: a body must be one standard zstd frame.
 zstd = { version = "0.14", default-features = false, features = ["arrays"] }
 proptest = "1.6"
+http-body = "1"
+http-body-util = "0.1"
+futures-core = "0.3"
+tokio = "1.40"
+tracing = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
