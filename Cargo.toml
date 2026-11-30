@@ -24,6 +24,7 @@ http-body = "1"
 http-body-util = "0.1"
 futures-core = "0.3"
 tokio = "1.40"
+tokio-util = "0.7"
 tracing = "0.1"
 
 [workspace.lints.rust]

@@ -13,14 +13,16 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use weft_proto::body::{PolicyInput, choose_codec};
 use weft_proto::head::{self, BodyCodec, HeadKind, HeadOptions};
-use weft_proto::settings::Settings;
+use weft_proto::settings::{Features, Settings};
 use weft_proto::{ErrorCode, StreamId};
 
 use crate::body::RecvBody;
 use crate::config::Config;
 use crate::error::{BoxError, Error, SendError};
-use crate::msg::{Cmd, OutHead, PendingOpen};
+use crate::ext::{OnInformational, Protocol};
+use crate::msg::{Cmd, OutHead, PendingOpen, Waiter};
 use crate::pump;
+use crate::tunnel::{Tunnel, TunnelOutcome};
 
 /// Connection lifecycle, as handles see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +157,9 @@ impl Handle {
             end_stream,
             compressible,
             content_length: content_length(&parts.headers),
+            tunnel: false,
         };
+        let on_informational = parts.extensions.get::<OnInformational>().cloned();
         let key = shared.next_key.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         let open = PendingOpen {
@@ -164,7 +168,8 @@ impl Handle {
             parts,
             head,
             body: (!end_stream).then(|| pump::starter(body)),
-            response: tx,
+            response: Waiter::Request(tx),
+            on_informational,
         };
         if let Err(mpsc::error::SendError(Cmd::Open(open))) =
             shared.cmd.send(Cmd::Open(Box::new(open)))
@@ -182,6 +187,68 @@ impl Handle {
         let result = rx.await;
         guard.armed = false;
         result.unwrap_or_else(|_| Err(SendError::new(Error::Closed { retryable: false }, None)))
+    }
+
+    /// Opens an Upgrade or CONNECT tunnel (DESIGN.md section 6).
+    ///
+    /// `req` is either a CONNECT request, whose URI is the target authority,
+    /// or a request with an `Upgrade` header (or a [`Protocol`]
+    /// extension). Fails with [`Error::Unsupported`] if the peer did not
+    /// advertise `FEATURES.TUNNEL`. Resolves when the peer accepts or rejects.
+    pub async fn open_tunnel(&self, req: http::Request<()>) -> Result<TunnelOutcome, Error> {
+        let shared = &self.shared;
+        if !shared.peer.features.contains(Features::TUNNEL) {
+            return Err(Error::Unsupported("the peer does not accept tunnels"));
+        }
+        let (parts, ()) = req.into_parts();
+        let is_tunnel = parts.method == Method::CONNECT
+            || parts.headers.contains_key(header::UPGRADE)
+            || parts.extensions.get::<Protocol>().is_some();
+        if !is_tunnel {
+            return Err(Error::InvalidMessage(
+                "open_tunnel needs CONNECT or an Upgrade request",
+            ));
+        }
+        let fields = head::request_fields(&parts, true, &shared.head_opts)
+            .map_err(|e| Error::InvalidMessage(e.reason))?;
+        if head::counted_size(&fields) > shared.send_limit() {
+            return Err(Error::HeadTooLarge);
+        }
+        let head = OutHead {
+            kind: HeadKind::Request,
+            version: parts.version,
+            fields,
+            end_stream: false,
+            compressible: false,
+            content_length: None,
+            tunnel: true,
+        };
+        let key = shared.next_key.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        let open = PendingOpen {
+            key,
+            is_head_request: false,
+            parts,
+            head,
+            body: None,
+            response: Waiter::Tunnel(tx),
+            on_informational: None,
+        };
+        if shared.cmd.send(Cmd::Open(Box::new(open))).is_err() {
+            return Err(Error::Closed { retryable: true });
+        }
+        let mut guard = CancelOnDrop {
+            key,
+            cmd: shared.cmd.clone(),
+            armed: true,
+        };
+        let result = rx.await;
+        guard.armed = false;
+        match result {
+            Ok(Ok(outcome)) => Ok(outcome),
+            Ok(Err(e)) => Err(e.into_error()),
+            Err(_) => Err(Error::Closed { retryable: false }),
+        }
     }
 
     /// The peer's settings, fixed for the connection's life.
@@ -326,6 +393,7 @@ impl Responder {
             end_stream: false,
             compressible: false,
             content_length: None,
+            tunnel: false,
         };
         self.shared
             .cmd
@@ -371,6 +439,7 @@ impl Responder {
             } else {
                 content_length(&parts.headers)
             },
+            tunnel: false,
         };
         self.answered = true;
         if end_stream {
@@ -395,6 +464,50 @@ impl Responder {
         self.shared
             .cmd
             .send(cmd)
+            .map_err(|_| Error::Closed { retryable: false })?;
+        rx.await.unwrap_or(Err(Error::Closed { retryable: false }))
+    }
+
+    /// Accepts a tunnel request (DESIGN.md section 6). `res` has status 101
+    /// for an Upgrade or 2xx for CONNECT; its `upgrade` and `connection`
+    /// fields are stripped, and the requester's edge rebuilds them. To
+    /// reject, call [`Responder::send_response`] with any other response.
+    pub async fn accept_tunnel(mut self, res: http::Response<()>) -> Result<Tunnel, Error> {
+        if !self.tunnel {
+            return Err(Error::InvalidMessage(
+                "accept_tunnel on a request that is not a tunnel",
+            ));
+        }
+        let (parts, ()) = res.into_parts();
+        let (kind, fields) =
+            head::response_fields(parts.status, &parts.headers, true, &self.shared.head_opts)
+                .map_err(|e| Error::InvalidMessage(e.reason))?;
+        if kind != HeadKind::Response {
+            return Err(Error::InvalidMessage(
+                "a tunnel is accepted with 101 or 2xx",
+            ));
+        }
+        if head::counted_size(&fields) > self.shared.send_limit() {
+            return Err(Error::HeadTooLarge);
+        }
+        let head = OutHead {
+            kind,
+            version: parts.version,
+            fields,
+            end_stream: false,
+            compressible: false,
+            content_length: None,
+            tunnel: true,
+        };
+        self.answered = true;
+        let (tx, rx) = oneshot::channel();
+        self.shared
+            .cmd
+            .send(Cmd::AcceptTunnel {
+                id: self.id,
+                head,
+                tx,
+            })
             .map_err(|_| Error::Closed { retryable: false })?;
         rx.await.unwrap_or(Err(Error::Closed { retryable: false }))
     }

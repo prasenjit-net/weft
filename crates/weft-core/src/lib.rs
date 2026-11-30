@@ -20,11 +20,13 @@ mod budget;
 pub mod config;
 mod driver;
 mod error;
+pub mod ext;
 mod handle;
 pub mod metrics;
 mod msg;
 mod pump;
 mod replay;
+mod tunnel;
 
 pub use body::RecvBody;
 pub use budget::MemoryBudget;
@@ -33,10 +35,6 @@ pub use driver::{Connection, Role, handshake};
 pub use error::{BoxError, Error, SendError, TimeoutKind};
 pub use handle::{Handle, Inbound, Incoming, Responder};
 pub use replay::{ReplayBody, Rewind};
+pub use tunnel::{Tunnel, TunnelOutcome};
 pub use weft_proto::ErrorCode;
 pub use weft_proto::settings::Settings as PeerSettings;
-
-/// Types carried in request extensions.
-pub mod ext {
-    pub use weft_proto::head::Protocol;
-}

@@ -9,7 +9,9 @@ use weft_proto::{ErrorCode, StreamId};
 
 use crate::body::RecvBody;
 use crate::error::{Error, SendError};
+use crate::ext::OnInformational;
 use crate::pump::BodyStarter;
+use crate::tunnel::{Tunnel, TunnelOutcome};
 
 /// A head waiting to be HPACK-encoded when its frame is written.
 pub(crate) struct OutHead {
@@ -22,10 +24,38 @@ pub(crate) struct OutHead {
     pub(crate) compressible: bool,
     /// The message's `Content-Length`, checked by the pump.
     pub(crate) content_length: Option<u64>,
+    /// The `TUNNEL` flag: a tunnel request, or a response accepting one.
+    pub(crate) tunnel: bool,
 }
 
-/// Where a response to a local request goes.
-pub(crate) type ResponseTx = oneshot::Sender<Result<http::Response<RecvBody>, SendError>>;
+/// Where the answer to a local request goes: a response, or the outcome
+/// of a tunnel request.
+pub(crate) enum Waiter {
+    Request(oneshot::Sender<Result<http::Response<RecvBody>, SendError>>),
+    Tunnel(oneshot::Sender<Result<TunnelOutcome, SendError>>),
+}
+
+impl Waiter {
+    /// Reports a failure. Returns `Err` if the requester has gone.
+    pub(crate) fn send(
+        self,
+        result: Result<std::convert::Infallible, SendError>,
+    ) -> Result<(), ()> {
+        let Err(e) = result;
+        match self {
+            Waiter::Request(tx) => tx.send(Err(e)).map_err(|_| ()),
+            Waiter::Tunnel(tx) => tx.send(Err(e)).map_err(|_| ()),
+        }
+    }
+
+    /// True once the requester has dropped its future.
+    pub(crate) fn is_closed(&self) -> bool {
+        match self {
+            Waiter::Request(tx) => tx.is_closed(),
+            Waiter::Tunnel(tx) => tx.is_closed(),
+        }
+    }
+}
 
 /// A local request waiting for a stream ID.
 pub(crate) struct PendingOpen {
@@ -34,7 +64,8 @@ pub(crate) struct PendingOpen {
     pub(crate) head: OutHead,
     pub(crate) body: Option<BodyStarter>,
     pub(crate) is_head_request: bool,
-    pub(crate) response: ResponseTx,
+    pub(crate) response: Waiter,
+    pub(crate) on_informational: Option<OnInformational>,
 }
 
 /// Completion of a response body (for `Responder::send_response`).
@@ -61,6 +92,15 @@ pub(crate) enum Cmd {
     Reset {
         id: StreamId,
         code: ErrorCode,
+    },
+    AcceptTunnel {
+        id: StreamId,
+        head: OutHead,
+        tx: oneshot::Sender<Result<Tunnel, Error>>,
+    },
+    // ---- from Tunnel
+    TunnelDropped {
+        id: StreamId,
     },
     // ---- from body pumps
     Data {

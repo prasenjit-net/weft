@@ -16,6 +16,7 @@ http-body.workspace = true
 futures-core.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "sync", "time", "rt", "macros"] }
+tokio-util.workspace = true
 tracing.workspace = true
 
 [features]

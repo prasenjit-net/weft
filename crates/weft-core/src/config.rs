@@ -86,6 +86,9 @@ pub struct Config {
     pub should_compress: Option<ShouldCompress>,
 
     // ---- heads (sections 6 and 7)
+    /// Accept Upgrade and CONNECT tunnels (advertised as `FEATURES.TUNNEL`).
+    /// Default on.
+    pub enable_tunnels: bool,
     /// Split `cookie` into crumbs for better HPACK reuse. Default off.
     pub split_cookies: bool,
     /// Extra header names always sent never-indexed.
@@ -170,6 +173,7 @@ impl Default for Config {
                 .map(|s| (*s).to_owned())
                 .collect(),
             should_compress: None,
+            enable_tunnels: true,
             split_cookies: false,
             sensitive_headers: Vec::new(),
             default_scheme: Scheme::HTTP,
@@ -217,7 +221,11 @@ impl Config {
                 BodyCodecs::NONE
             },
             max_body_window_log: self.max_body_window_log,
-            features: Features(0),
+            features: if self.enable_tunnels {
+                Features::TUNNEL
+            } else {
+                Features(0)
+            },
             max_compressed_streams: if compression {
                 self.max_decoding_streams
             } else {
@@ -339,6 +347,8 @@ setters! {
     decompression_grace: u64,
     /// See [`Config::compressible_types`].
     compressible_types: Vec<String>,
+    /// See [`Config::enable_tunnels`].
+    enable_tunnels: bool,
     /// See [`Config::split_cookies`].
     split_cookies: bool,
     /// See [`Config::sensitive_headers`].

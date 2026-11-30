@@ -26,17 +26,19 @@ use weft_proto::flow::{self, ReclaimCandidate, RecvWindow, SendWindow};
 use weft_proto::frame::{self, FrameHeader, HeadersPrefix, kind};
 use weft_proto::head::{self, BodyCodec, HeadKind, HeadOptions, HeadPrefix};
 use weft_proto::hpack::{self, Field};
-use weft_proto::settings::Settings;
+use weft_proto::settings::{Features, Settings};
 use weft_proto::stream::{Half, HalfFrame, Side, StreamIds, Unknown};
 use weft_proto::{ErrorCode, Frame, FrameDecoder, Scope, StreamId};
 
 use crate::body::{BodyParams, RecvBody};
 use crate::config::Config;
 use crate::error::{Error, SendError, TimeoutKind};
+use crate::ext::OnInformational;
 use crate::handle::{ConnState, Handle, Inbound, Incoming, Responder, Shared};
 use crate::metrics::{Observer, StreamOutcome};
-use crate::msg::{Cmd, DoneTx, OutHead, PendingOpen, RecvEvent, ResponseTx};
+use crate::msg::{Cmd, DoneTx, OutHead, PendingOpen, RecvEvent, Waiter};
 use crate::pump::{BodyStarter, PumpCtx};
+use crate::tunnel::{Tunnel, TunnelOutcome, TunnelParts};
 
 /// Which side of the connection this is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -395,11 +397,27 @@ struct Stream {
     no_body_response: bool,
     is_head_request: bool,
     // ---- local requests
-    response_tx: Option<ResponseTx>,
+    response_tx: Option<Waiter>,
     parts: Option<http::request::Parts>,
     key: Option<u64>,
+    on_informational: Option<OnInformational>,
     // ---- peer requests
     accepted: Option<Arc<AtomicBool>>,
+    // ---- tunnels
+    tunnel: TunnelPhase,
+    tunnel_rx: Option<UnboundedReceiver<RecvEvent>>,
+    tunnel_reset: Option<Arc<AtomicBool>>,
+}
+
+/// Where a stream stands as a tunnel (DESIGN.md section 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TunnelPhase {
+    /// An ordinary exchange.
+    None,
+    /// A tunnel request, not yet accepted or rejected.
+    Requested,
+    /// Accepted: DATA carries raw bytes both ways.
+    Accepted,
 }
 
 impl Stream {
@@ -454,7 +472,11 @@ impl Stream {
             response_tx: None,
             parts: None,
             key: None,
+            on_informational: None,
             accepted: None,
+            tunnel: TunnelPhase::None,
+            tunnel_rx: None,
+            tunnel_reset: None,
         }
     }
 }
@@ -648,6 +670,14 @@ impl<T> Driver<T> {
                     return;
                 };
                 let content_length = head.content_length;
+                if s.tunnel == TunnelPhase::Requested {
+                    // An ordinary response rejects the tunnel; the initiator's
+                    // half carries nothing and is discarded.
+                    s.tunnel = TunnelPhase::None;
+                    s.tunnel_rx = None;
+                    s.recv_tx = None;
+                    s.discard_recv = true;
+                }
                 s.heads.push_back(head);
                 s.body = body.map(|b| (b, content_length));
                 s.done = done;
@@ -660,6 +690,36 @@ impl<T> Driver<T> {
                 }
             }
             Cmd::Reset { id, code } => self.reset_stream(id, code),
+            Cmd::AcceptTunnel { id, head, tx } => {
+                let ok = self
+                    .streams
+                    .get(&id)
+                    .is_some_and(|s| s.tunnel == TunnelPhase::Requested && !s.local);
+                let rx = self.streams.get_mut(&id).and_then(|s| s.tunnel_rx.take());
+                let (true, Some(rx)) = (ok, rx) else {
+                    let _ = tx.send(Err(Error::Closed { retryable: false }));
+                    return;
+                };
+                let reset = Arc::new(AtomicBool::new(false));
+                let Some(s) = self.streams.get(&id) else {
+                    return;
+                };
+                let tunnel = Tunnel::new(self.tunnel_parts(s, rx, reset.clone()));
+                if let Some(s) = self.streams.get_mut(&id) {
+                    s.tunnel = TunnelPhase::Accepted;
+                    s.recv_half.set_tunnel();
+                    s.send_half.set_tunnel();
+                    s.tunnel_reset = Some(reset);
+                    s.heads.push_back(head);
+                }
+                self.mark_ready(id);
+                let _ = tx.send(Ok(tunnel));
+            }
+            Cmd::TunnelDropped { id } => {
+                if self.streams.contains_key(&id) {
+                    self.reset_stream(id, ErrorCode::CANCEL);
+                }
+            }
             Cmd::Data {
                 id,
                 bytes,
@@ -874,6 +934,11 @@ impl<T> Driver<T> {
             self.conn_recv.release(len);
             return Err(Fault::Stream(id, ErrorCode::STREAM_CLOSED));
         }
+        if s.tunnel == TunnelPhase::Requested && !s.local {
+            // The initiator sent bytes before seeing the accepting response.
+            self.conn_recv.release(len);
+            return Err(Fault::Stream(id, ErrorCode::PROTOCOL_ERROR));
+        }
         if s.discard_recv {
             self.conn_recv.release(len);
             self.observer.data_discarded(len);
@@ -972,8 +1037,12 @@ impl<T> Driver<T> {
         prefix
             .check_body_codec(end, tunnel)
             .map_err(|e| fault(e, id))?;
-        if tunnel {
+        if tunnel && !self.local.features.contains(Features::TUNNEL) {
             return Err(Fault::Stream(id, ErrorCode::UNSUPPORTED));
+        }
+        if tunnel && end {
+            // A tunnel request never ends its half with the head.
+            return Err(Fault::Stream(id, ErrorCode::PROTOCOL_ERROR));
         }
         if decoded.too_large {
             return Err(Fault::Stream(id, ErrorCode::HEAD_TOO_LARGE));
@@ -1009,6 +1078,13 @@ impl<T> Driver<T> {
         s.accepted = Some(accepted.clone());
         let body = if end {
             s.recv_ended = true;
+            RecvBody::empty()
+        } else if tunnel {
+            // The bytes go to the Tunnel once the application accepts.
+            let (tx, rx) = mpsc::unbounded_channel();
+            s.recv_tx = Some(tx);
+            s.tunnel_rx = Some(rx);
+            s.tunnel = TunnelPhase::Requested;
             RecvBody::empty()
         } else {
             let (tx, rx) = mpsc::unbounded_channel();
@@ -1098,19 +1174,25 @@ impl<T> Driver<T> {
         prefix
             .check_body_codec(end, tunnel)
             .map_err(|e| fault(e, id))?;
-        if tunnel {
-            return Err(Fault::Stream(id, ErrorCode::UNSUPPORTED));
+        if tunnel && s.tunnel != TunnelPhase::Requested {
+            return Err(Fault::Stream(id, ErrorCode::PROTOCOL_ERROR));
         }
         if decoded.too_large {
             return Err(Fault::Stream(id, ErrorCode::HEAD_TOO_LARGE));
         }
         if prefix.kind == HeadKind::Informational {
-            // Counted by the grammar; weft-core does not surface 1xx to the
-            // requester yet.
+            let res = head::decode_response(decoded.fields, prefix.kind, prefix.version, false)
+                .map_err(|e| fault(e, id))?;
+            if let Some(hook) = &s.on_informational {
+                hook.call(res);
+            }
             return Ok(());
         }
-        let response = head::decode_response(decoded.fields, prefix.kind, prefix.version, false)
+        let response = head::decode_response(decoded.fields, prefix.kind, prefix.version, tunnel)
             .map_err(|e| fault(e, id))?;
+        if tunnel {
+            return self.on_tunnel_accepted(id, end, response);
+        }
         let no_body = s.is_head_request
             || response.status() == StatusCode::NO_CONTENT
             || response.status() == StatusCode::NOT_MODIFIED;
@@ -1148,10 +1230,83 @@ impl<T> Driver<T> {
             };
             RecvBody::new(id, rx, self.cmd_tx.clone(), params)
         };
+        let rejected_tunnel = s.tunnel == TunnelPhase::Requested;
         let (parts, ()) = response.into_parts();
+        let res = http::Response::from_parts(parts, body);
         let delivered = match s.response_tx.take() {
-            Some(tx) => tx.send(Ok(http::Response::from_parts(parts, body))).is_ok(),
+            Some(Waiter::Request(tx)) => tx.send(Ok(res)).is_ok(),
+            Some(Waiter::Tunnel(tx)) => tx.send(Ok(TunnelOutcome::Rejected(res))).is_ok(),
             None => false,
+        };
+        if rejected_tunnel {
+            // An ordinary answer to a tunnel request: close our half, which
+            // never carried a body.
+            s.tunnel = TunnelPhase::None;
+            s.send_end = true;
+        }
+        if let Some(key) = s.key.take() {
+            self.key_to_stream.remove(&key);
+        }
+        if rejected_tunnel {
+            self.mark_ready(id);
+        }
+        if !delivered {
+            return Err(Fault::Stream(id, ErrorCode::CANCEL));
+        }
+        if end {
+            self.end_recv(id);
+        }
+        Ok(())
+    }
+
+    fn tunnel_parts(
+        &self,
+        s: &Stream,
+        rx: UnboundedReceiver<RecvEvent>,
+        reset: Arc<AtomicBool>,
+    ) -> TunnelParts {
+        TunnelParts {
+            id: s.id,
+            cmd: self.cmd_tx.clone(),
+            rx,
+            stream_credit: s.stream_credit.clone(),
+            conn_credit: self.conn_credit.clone(),
+            allowance: self.send_allowance.clone(),
+            budget: self.config.memory_budget.clone(),
+            reset,
+            chunk: self.config.stream_send_buffer,
+        }
+    }
+
+    /// The peer accepted our tunnel request.
+    fn on_tunnel_accepted(
+        &mut self,
+        id: StreamId,
+        end: bool,
+        response: http::Response<()>,
+    ) -> FrameResult {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let reset = Arc::new(AtomicBool::new(false));
+        let s = self
+            .streams
+            .get(&id)
+            .ok_or(Fault::Connection(ErrorCode::INTERNAL_ERROR))?;
+        let tunnel = Tunnel::new(self.tunnel_parts(s, rx, reset.clone()));
+        let s = self
+            .streams
+            .get_mut(&id)
+            .ok_or(Fault::Connection(ErrorCode::INTERNAL_ERROR))?;
+        s.tunnel = TunnelPhase::Accepted;
+        s.recv_half.set_tunnel();
+        s.send_half.set_tunnel();
+        s.recv_tx = Some(tx);
+        s.tunnel_reset = Some(reset);
+        s.parts = None;
+        let delivered = match s.response_tx.take() {
+            Some(Waiter::Tunnel(w)) => w
+                .send(Ok(TunnelOutcome::Accepted { response, tunnel }))
+                .is_ok(),
+            _ => false,
         };
         if let Some(key) = s.key.take() {
             self.key_to_stream.remove(&key);
@@ -1403,6 +1558,11 @@ impl<T> Driver<T> {
         let Some(mut s) = self.streams.remove(&id) else {
             return;
         };
+        if let Some(reset) = &s.tunnel_reset
+            && error.is_some()
+        {
+            reset.store(true, Ordering::Relaxed);
+        }
         if s.send_buffered > 0 {
             self.conn_credit.add_permits(s.send_buffered);
         }
@@ -1776,7 +1936,7 @@ impl<T> Driver<T> {
         let frame = Frame::Headers {
             stream: id,
             end_stream: head.end_stream,
-            tunnel: false,
+            tunnel: head.tunnel,
             prefix: prefix.to_wire(),
             block: block.freeze(),
         };
@@ -1796,7 +1956,7 @@ impl<T> Driver<T> {
             self.begin_shutdown();
             return;
         };
-        let zstd = if open.head.end_stream {
+        let zstd = if open.head.end_stream || open.head.tunnel {
             None
         } else {
             self.choose_codec(open.head.compressible)
@@ -1843,6 +2003,10 @@ impl<T> Driver<T> {
         };
         s.send_ended = open.head.end_stream;
         s.response_tx = Some(open.response);
+        s.on_informational = open.on_informational;
+        if open.head.tunnel {
+            s.tunnel = TunnelPhase::Requested;
+        }
         s.parts = Some(open.parts);
         s.key = Some(open.key);
         self.key_to_stream.insert(open.key, id);
