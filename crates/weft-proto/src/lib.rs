@@ -29,6 +29,7 @@
 )]
 
 pub mod admission;
+pub mod body;
 pub mod error;
 pub mod frame;
 pub mod head;
