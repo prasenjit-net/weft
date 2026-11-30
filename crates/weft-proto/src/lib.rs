@@ -31,8 +31,10 @@
 pub mod admission;
 pub mod error;
 pub mod frame;
+pub mod head;
 pub mod hpack;
 pub mod settings;
+mod validate;
 
 pub use error::{Error, ErrorCode, Result, Scope};
 pub use frame::{Decoder as FrameDecoder, Frame, FrameHeader, HeadersPrefix, StreamId};
