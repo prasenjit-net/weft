@@ -176,9 +176,9 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
    - Upgrade (`:protocol`) and CONNECT heads, with `FEATURES.TUNNEL` negotiation and `Error::Unsupported` otherwise.
    - DATA before acceptance is a stream error.
 3. **Adapters and examples (M8)**, in `weft-hyper`
-   - `tower::Service<Request<B>>` for `Handle`, with the retry loop from DESIGN.md section 9 (`SendError`, `ReplayBody`, at most two attempts).
+   - `Forwarder`, a `tower::Service` and `hyper::service::Service` over one or more `Handle`s, with the retry loop from DESIGN.md section 9 (`SendError`, `ReplayBody`, at most two attempts). A newtype, because the orphan rule forbids implementing `tower::Service` for `Handle` here.
    - A helper that serves `Incoming` with any `tower::Service`.
-   - `proxy_tunnel` helpers for both edges, which rebuild `Upgrade` and `Connection` headers.
+   - Tunnel proxying on both sides (in `Forwarder` and `UpstreamProxy`), which rebuilds `Upgrade` and `Connection` headers.
    - Examples: `reverse_server` (hyper listener to `Handle`) and `tunnel_client` (dial out, then proxy to a local upstream).
 
 **Tests**

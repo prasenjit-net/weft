@@ -417,7 +417,7 @@ A response head has exactly one pseudo-header, `:status`: three digits from 100 
 - The check is skipped for responses to HEAD, for statuses 204, 304, and 1xx, and on accepted tunnels.
 - Weft compression is transport-level and lossless. It never changes `Content-Encoding`, and a message that already has a `Content-Encoding` passes through untouched.
 
-**Informational responses.** 100, 102, 103, and other 1xx codes (except 101) go out as HEADERS with `kind` 1 before the final response. `Expect: 100-continue` passes through as an ordinary header. The responder may send the 100 itself, or the edge may answer it locally. A 101 is never `kind` 1: it is a final response (`kind` 2) with the `TUNNEL` flag.
+**Informational responses.** 100, 102, 103, and other 1xx codes (except 101) go out as HEADERS with `kind` 1 before the final response. The requester receives them through an `ext::OnInformational` callback placed in the request's extensions. `Expect: 100-continue` passes through as an ordinary header. The responder may send the 100 itself, or the edge may answer it locally. A 101 is never `kind` 1: it is a final response (`kind` 2) with the `TUNNEL` flag.
 
 **Trailers.** A TRAILERS frame carries regular headers only and must set `END_STREAM`. The encoder drops fields that govern framing, routing, or authentication, such as `content-length`, `host`, `transfer-encoding`, and `authorization`. Trailers obey the same size limit as heads (section 7).
 
@@ -430,7 +430,7 @@ A response head has exactly one pseudo-header, `:status`: three digits from 100 
 - **CONNECT request:** `:method` is `CONNECT`, `:authority` is the target, there is no `:scheme`, `:path`, or `:protocol`, and the `TUNNEL` flag is set.
 - A tunnel request MUST NOT carry `END_STREAM` and has no body. The initiator MUST NOT send DATA before it sees the accepting response; DATA before acceptance is a stream error (`PROTOCOL_ERROR`).
 - **Accepting:** the responder sends HEADERS `kind` 2 with the `TUNNEL` flag and status 101 (Upgrade) or 2xx (CONNECT). The 101 head carries no `upgrade` or `connection` field, since those are stripped. The browser-facing edge rebuilds `Upgrade: <token>` and `Connection: upgrade` from the request's `:protocol`. Fields such as `sec-websocket-accept` pass through.
-- **Rejecting:** any other response, without the `TUNNEL` flag, is an ordinary response with an ordinary body.
+- **Rejecting:** any other response, without the `TUNNEL` flag, is an ordinary response with an ordinary body. The initiator then ends its own half, which never carried a body, with an empty DATA frame with `END_STREAM`; the responder discards that half, as with an early response.
 - **After acceptance:** DATA frames in both directions carry raw bytes. There is no body codec and `Content-Length` is ignored. `END_STREAM` in one direction is a half-close, like a TCP FIN. RST\_STREAM aborts both directions. DATA stays subject to flow control.
 
 **Fidelity policy**
@@ -447,7 +447,7 @@ A response head has exactly one pseudo-header, `:status`: three digits from 100 
 | `http::Extensions` | No | Not part of the message, except the `Protocol` extension on tunnel requests |
 | Hop-by-hop headers | Removed | The edge rebuilds them |
 | Body bytes | Yes | Exactly; compression is lossless |
-| Trailers | Yes | Except the fields listed above |
+| Trailers | Yes | Except the fields listed above. Over HTTP/1.1 the request needs `TE: trailers`, and servers such as hyper send only trailers named in the response's `Trailer` header |
 
 ## 7. Compression
 
@@ -784,7 +784,7 @@ while let Some(inbound) = incoming.next().await {
 - If the `Connection` is dropped, the transport closes and every handle returns an error.
 - `weft-proto` and `weft-core` use `#![forbid(unsafe_code)]`. `weft-proto` also denies `unwrap`, `expect`, and unchecked indexing in the decode path through clippy lints, since all input there is untrusted. The `zstd` crate wraps C code; the body-decoder fuzz target covers it.
 - Features in `weft-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
-- `weft-hyper` adds `impl tower::Service<Request<B>> for Handle`, a helper that serves an `Incoming` with any `tower::Service`, and `proxy_tunnel` helpers for both edges.
+- `weft-hyper` adds `Forwarder`, which implements both `tower::Service` and `hyper::service::Service`, forwards requests over one or more `Handle`s with the retry loop above, and turns Upgrade and CONNECT requests into tunnels joined to hyper's upgraded connection. It also adds `serve`, which answers an `Incoming` with any `tower::Service`, and `UpstreamProxy`, which proxies inbound requests, tunnels included, to an HTTP/1.1 upstream. (A newtype is needed because Rust's orphan rule forbids implementing `tower::Service` for `Handle` outside `weft-core`.)
 
 **Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, or a connection window smaller than the stream window. `max_head_size` may exceed `max_frame_size - 16`: the defaults are 16,384 for both, and a sender caps heads at `min(MAX_HEAD_SIZE, MAX_FRAME_SIZE - 16)` anyway (section 7).
 
@@ -1262,6 +1262,15 @@ Each decision below is a proposal. Change any of them before implementation star
 - A QUIC transport, which would remove TCP head-of-line blocking.
 
 ## 15. Changes
+
+**v0.4.2: findings from implementing phase 3**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Adapter API | `impl tower::Service for Handle` in `weft-hyper` | `Forwarder`, a newtype implementing `tower::Service` and `hyper::service::Service` (section 9) | Rust's orphan rule forbids the original |
+| Rejected tunnels | How the initiator's half ends was unspecified | The initiator sends an empty DATA with `END_STREAM`; the responder discards the half (section 6) | Tunnel requests never carry `END_STREAM`, so without a rule the stream could never close |
+| Informational responses | Sent, but no way to receive them | `ext::OnInformational` callback in request extensions (section 6) | The requester had no API for 1xx |
+| HTTP/1.1 trailers | Assumed to pass through | Need `TE: trailers` on the request and a `Trailer` header on the response (fidelity policy, section 6) | Found by the interop suite: hyper sends only declared trailers |
 
 **v0.4.1: findings from implementing phase 2**
 

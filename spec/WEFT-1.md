@@ -4,7 +4,7 @@ This file holds the protocol's normative rules, each with a stable ID that tests
 
 MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119 and RFC 8174.
 
-**How tests cite rules.** A test named `w_frame_03_...` checks rule `W-FRAME-03`. A rule ending in `-00` covers the shared test vectors of its area. The "Checked by" column names the test file, or the phase that will add the test. Rules are added as phases implement them; this version covers phases 1 and 2: the wire format, heads, and bodies (DESIGN.md sections 3, 4, 6, and 7), and streams, flow control, shutdown, and abuse limits (sections 3, 5, 8, and 10).
+**How tests cite rules.** A test named `w_frame_03_...` checks rule `W-FRAME-03`. A rule ending in `-00` covers the shared test vectors of its area. The "Checked by" column names the test file, or the phase that will add the test. Rules are added as phases implement them; this version covers phases 1 to 3: the wire format, heads, and bodies (DESIGN.md sections 3, 4, 6, and 7); streams, flow control, shutdown, and abuse limits (sections 3, 5, 8, and 10); and tunnels (section 6).
 
 Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `hpack-rfc7541.txt` (RFC 7541 appendix C, extracted from the RFC text).
 
@@ -81,6 +81,16 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-ABUSE-02 | Peer resets of more than 50% of accepted peer-opened streams, over the last 1,000 (judged from 100 on), is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs` |
 | W-ABUSE-03 | More than 10,000 junk frames (unknown types, empty DATA without `END_STREAM`, frames discarded on closed streams) within 10 s, when they also outnumber useful frames, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs` |
 | W-ABUSE-04 | More than 1,000 queued control replies (PING acknowledgements) is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs` |
+
+## Tunnels (TUN)
+
+| ID | Rule | DESIGN.md | Checked by |
+| --- | --- | --- | --- |
+| W-TUN-01 | A tunnel request (Upgrade or CONNECT) carries the `TUNNEL` flag. A receiver that did not advertise `FEATURES.TUNNEL` resets it with `UNSUPPORTED`; a sender never opens one toward such a peer. | 6 | `weft-core` `tests/tunnels.rs` |
+| W-TUN-02 | A tunnel request never carries `END_STREAM` and has no body. The initiator MUST NOT send DATA before it sees the accepting response; DATA before acceptance is a stream error (`PROTOCOL_ERROR`). | 6 | `weft-core` `tests/tunnels.rs` |
+| W-TUN-03 | Accepting: HEADERS `kind` 2 with the `TUNNEL` flag and status 101 (Upgrade) or 2xx (CONNECT). The head carries no `upgrade` or `connection` field; the edge rebuilds them from the request's `:protocol`. | 6 | `weft-core` `tests/tunnels.rs`, `weft-hyper` `tests/interop.rs` |
+| W-TUN-04 | Rejecting: any other final response, without the `TUNNEL` flag, with an ordinary body. The initiator then ends its half with an empty DATA with `END_STREAM`, and the responder discards that half. | 6 | `weft-core` `tests/tunnels.rs` |
+| W-TUN-05 | After acceptance, DATA in both directions carries raw bytes: no body codec, no `Content-Length`, no trailers. `END_STREAM` is a half-close; RST\_STREAM aborts both directions; DATA stays under flow control. | 6 | `weft-core` `tests/tunnels.rs`, `weft-hyper` `tests/interop.rs` |
 
 ## Error codes (ERR)
 

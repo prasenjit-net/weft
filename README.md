@@ -8,14 +8,26 @@ Weft carries HTTP messages over one persistent, multiplexed, compressed TCP conn
 
 ## Status
 
-Phase 2 of 5: the wire codecs (`weft-proto`) and the connection engine (`weft-core`) are implemented and tested. `weft-hyper` and `weft-cluster` are placeholders until their phases.
+Phase 3 of 5: the wire codecs (`weft-proto`), the connection engine with tunnels (`weft-core`), and the hyper adapters (`weft-hyper`) are implemented and tested. `weft-cluster` is a placeholder until phase 5.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
 | `weft-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | Phases 1 and 2 |
-| `weft-core` | tokio driver: handshake, streams, flow control, shutdown, `Handle`, `Incoming`, `Responder`, `RecvBody`, `ReplayBody`, `MemoryBudget` | Phase 2 |
-| `weft-hyper` | hyper and tower glue, tunnel helpers, examples | Phase 3 |
+| `weft-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | Phases 2 and 3 |
+| `weft-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | Phase 3 |
 | `weft-cluster` | Cluster admission, placement, pools, forwarding | Phase 5 |
+
+## Trying it
+
+Three terminals, from the repository root:
+
+```sh
+cargo run -p weft-hyper --example demo_upstream    # the private service, on 127.0.0.1:3000
+cargo run -p weft-hyper --example reverse_server   # public: Weft on :7000, browsers on :8080
+cargo run -p weft-hyper --example tunnel_client    # dials :7000, proxies to :3000
+```
+
+Then `curl http://127.0.0.1:8080/hello`, or open a WebSocket to `ws://127.0.0.1:8080/ws`, which the demo upstream echoes. The requests travel over the one connection the tunnel client dialed out.
 
 ## Building and testing
 
