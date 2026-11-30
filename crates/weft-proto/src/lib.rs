@@ -31,6 +31,7 @@
 pub mod admission;
 pub mod error;
 pub mod frame;
+pub mod hpack;
 pub mod settings;
 
 pub use error::{Error, ErrorCode, Result, Scope};
