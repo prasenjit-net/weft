@@ -33,10 +33,10 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 
 ## Cross-cutting conventions
 
-- **Rust.** Edition 2024; minimum supported Rust version 1.85, checked in CI. `#![forbid(unsafe_code)]` in `weft-proto` and `weft-core`. In `weft-proto`, clippy denies `unwrap_used`, `expect_used`, `indexing_slicing`, and `panic` outside tests, because all its input is untrusted.
+- **Rust.** Edition 2024; minimum supported Rust version 1.88 (needed for `let` chains), checked in CI. `#![forbid(unsafe_code)]` in `weft-proto` and `weft-core`. In `weft-proto`, clippy denies `unwrap_used`, `expect_used`, `indexing_slicing`, and `panic` outside tests, because all its input is untrusted.
 - **Layering.** `weft-proto` never depends on tokio and never performs I/O. CI checks this with `cargo tree -p weft-proto` against a deny list.
 - **Rule IDs.** `spec/WEFT-1.md` holds the normative rules with IDs such as `W-FRAME-03`. Tests name the rule they check, for example `#[test] fn w_frame_03_ping_length()`, so a failing test points at the rule.
-- **Test vectors.** Hex vectors live in `spec/vectors/*.hex` as `# comment` lines followed by whitespace-separated bytes. Tests load them, so vectors are shared by every test and by other implementations.
+- **Test vectors.** Vectors live in `spec/vectors/*.txt`: `[id]` starts a vector, followed by `key value` lines (`hex` lines hold bytes) and `#` comments. Tests load them, so vectors are shared by every test and by other implementations.
 - **Errors.** `weft-proto` returns typed errors carrying the `ErrorCode` and whether the error is connection-level or stream-level. It never panics on input.
 - **Dependencies.** Added only when the design names them or a phase's plan justifies them. `cargo deny` checks licenses and advisories from Phase 1 on.
 
@@ -95,7 +95,7 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 
 **Exit criteria**
 
-- Every section 4 vector and every RFC 7541 appendix C vector passes in both directions.
+- Every section 4 vector passes in both directions. Every RFC 7541 appendix C vector decodes exactly, and encodes byte for byte except seven where Weft's HPACK policy deliberately differs from the RFC's choices: the four single-representation examples in C.2, plus C.5.3, C.6.2, and C.6.3 (rule W-HPACK-00).
 - Property tests pass at 10,000 cases per property.
 - Each fuzz target runs 10 minutes without a finding.
 - `weft-proto` has no tokio dependency, no `unsafe`, and no `unwrap` in decode paths.

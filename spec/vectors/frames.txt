@@ -1,0 +1,48 @@
+# WEFT/1 frame vectors from DESIGN.md section 4.
+# [name] starts a vector; 'hex' lines hold its bytes (they may repeat and are
+# concatenated). Tests check both decoding and encoding of each vector.
+
+[preface]
+hex 57 45 46 54 2F 31 0D 0A
+
+[settings-max-frame-size-65536-zstd]
+# SETTINGS: MAX_FRAME_SIZE = 65536, BODY_CODECS = 0b10 (zstd)
+hex 00 00 0C 04 00 00 00 00 00
+hex 00 01 00 01 00 00   00 06 00 00 00 02
+
+[window-update-connection-1mib]
+# WINDOW_UPDATE: connection window +1 MiB
+hex 00 00 04 07 00 00 00 00 00
+hex 00 10 00 00
+
+[ping]
+hex 00 00 08 05 00 00 00 00 00
+hex 01 02 03 04 05 06 07 08
+
+[headers-request-get-end-stream]
+# HEADERS: stream 2, request, HTTP/1.1, no body (END_STREAM), first head on a
+# fresh connection. HPACK block = RFC 7541 appendix C.3.1.
+hex 00 00 18 01 01 00 00 00 02
+hex 00 02 00 00
+hex 82 86 84 41 0F 77 77 77 2E 65 78 61 6D 70 6C 65 2E 63 6F 6D
+
+[data-end-stream-hi]
+# DATA: stream 4, END_STREAM, body "hi" (body_codec 0)
+hex 00 00 02 00 01 00 00 00 04
+hex 68 69
+
+[rst-stream-cancel]
+# RST_STREAM: stream 3, error 7 (CANCEL)
+hex 00 00 04 03 00 00 00 00 03
+hex 00 00 00 07
+
+[goaway-notice]
+# GOAWAY: shutdown notice (last_stream_id = 2^31-1, NO_ERROR)
+hex 00 00 08 06 00 00 00 00 00
+hex 7F FF FF FF   00 00 00 00
+
+[hello]
+# HELLO: version 1, max_connections 8, session ID 00..0F, client "orders-svc/7", no join token
+hex 00 00 22 08 00 00 00 00 00
+hex 01   00 08   00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F
+hex 0C 6F 72 64 65 72 73 2D 73 76 63 2F 37   00 00

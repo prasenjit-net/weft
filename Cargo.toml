@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/weft-proto", "crates/weft-core", "crates/weft-hyper", "crates/weft-cluster"]
+# cargo-fuzz builds `fuzz/` as its own workspace.
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/prasenjit-net/weft"
+publish = false
+
+[workspace.dependencies]
+bytes = "1.10"
+http = "1.3"
+thiserror = "2"
+# Legacy zstd formats are off on purpose: a body must be one standard zstd frame.
+zstd = { version = "0.14", default-features = false, features = ["arrays"] }
+proptest = "1.6"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.test]
+# Property tests and codecs are slow unoptimized.
+opt-level = 1
