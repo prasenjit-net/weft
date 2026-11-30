@@ -4,7 +4,7 @@ This file holds the protocol's normative rules, each with a stable ID that tests
 
 MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119 and RFC 8174.
 
-**How tests cite rules.** A test named `w_frame_03_...` checks rule `W-FRAME-03`. A rule ending in `-00` covers the shared test vectors of its area. The "Checked by" column names the test file, or the phase that will add the test. Rules are added as phases implement them; this version covers what phase 1 implements (DESIGN.md sections 3, 4, 6, and 7) plus the frame-level parts of later sections.
+**How tests cite rules.** A test named `w_frame_03_...` checks rule `W-FRAME-03`. A rule ending in `-00` covers the shared test vectors of its area. The "Checked by" column names the test file, or the phase that will add the test. Rules are added as phases implement them; this version covers phases 1 and 2: the wire format, heads, and bodies (DESIGN.md sections 3, 4, 6, and 7), and streams, flow control, shutdown, and abuse limits (sections 3, 5, 8, and 10).
 
 Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `hpack-rfc7541.txt` (RFC 7541 appendix C, extracted from the RFC text).
 
@@ -13,9 +13,9 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | ID | Rule | DESIGN.md | Checked by |
 | --- | --- | --- | --- |
 | W-CONN-01 | Each peer MUST first write the 8 bytes `WEFT/1\r\n` (`57 45 46 54 2F 31 0D 0A`) without waiting for the other side. A peer that reads anything else MUST close the transport without sending a frame. | 3 | `frame.rs`, `tests/vectors.rs` |
-| W-CONN-02 | Right after its preface, each peer MUST send exactly one SETTINGS frame. A first frame of any other type is a connection error (`PROTOCOL_ERROR`). | 3 | Phase 2 |
-| W-CONN-03 | Before the peer's SETTINGS arrive, a peer MAY send WINDOW\_UPDATE on stream 0 and PING, and MUST NOT open a stream. | 3 | Phase 2 |
-| W-CONN-04 | If the peer's preface and SETTINGS have not both arrived within the handshake timeout, the connection is closed. | 3 | Phase 2 |
+| W-CONN-02 | Right after its preface, each peer MUST send exactly one SETTINGS frame. A first frame of any other type is a connection error (`PROTOCOL_ERROR`). | 3 | `weft-core` `tests/protocol.rs` |
+| W-CONN-03 | Before the peer's SETTINGS arrive, a peer MAY send WINDOW\_UPDATE on stream 0 and PING, and MUST NOT open a stream. A peer keeps reading while it writes its preface and SETTINGS, so two peers with small transport buffers cannot block each other. | 3 | `handshake()` returns only after the peer's SETTINGS; `tests/chaos.rs` (1-byte pipes) |
+| W-CONN-04 | If the peer's preface and SETTINGS have not both arrived within the handshake timeout, the connection is closed. | 3 | `handshake()` |
 
 ## Settings (SET)
 
@@ -24,7 +24,7 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-SET-01 | The SETTINGS payload is a list of 6-byte entries, `id: u16` then `value: u32`, big-endian. Unknown IDs are ignored. | 3 | `settings.rs` |
 | W-SET-02 | An ID absent from the frame takes its protocol default: `MAX_FRAME_SIZE` 16,384; `INITIAL_STREAM_WINDOW` 65,535; `MAX_CONCURRENT_STREAMS` 100; `MAX_HEAD_SIZE` 16,384; `HEADER_TABLE_SIZE` 4,096; `BODY_CODECS` 0; `MAX_BODY_WINDOW_LOG` 17; `FEATURES` 0; `MAX_COMPRESSED_STREAMS` 16. | 3 | `settings.rs` |
 | W-SET-03 | A length that is not a multiple of 6 is a connection error (`FRAME_SIZE_ERROR`). An ID that appears twice, or a value outside its range, is a connection error (`PROTOCOL_ERROR`). Ranges: `MAX_FRAME_SIZE` 16,384 to 16,777,215; `INITIAL_STREAM_WINDOW` 1 to 2^31−1; `MAX_CONCURRENT_STREAMS` 0 to 2^31−1; `MAX_HEAD_SIZE` 1,024 to 16,777,215; `HEADER_TABLE_SIZE` 0 to 1,048,576; `MAX_BODY_WINDOW_LOG` 10 to 27; `MAX_COMPRESSED_STREAMS` 0 to 65,535; `BODY_CODECS` and `FEATURES` are bitmasks. | 3 | `settings.rs`, `tests/properties.rs` |
-| W-SET-04 | Settings are fixed for the life of the connection. A second SETTINGS frame is a connection error (`PROTOCOL_ERROR`). Each peer applies the other's settings to what it sends. | 3 | Phase 2 |
+| W-SET-04 | Settings are fixed for the life of the connection. A second SETTINGS frame is a connection error (`PROTOCOL_ERROR`). Each peer applies the other's settings to what it sends. | 3 | `weft-core` `tests/protocol.rs` |
 | W-SET-05 | `BODY_CODECS` bit n accepts body codec n; codec 1 is zstd. `FEATURES` bit 0 is `TUNNEL`, bit 1 is `ADMISSION`. | 3 | `settings.rs` |
 
 ## Frames (FRAME)
@@ -39,7 +39,48 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-FRAME-05 | SETTINGS, PING, GOAWAY, HELLO, and PLACEMENT use stream 0 only. DATA, HEADERS, TRAILERS, and RST\_STREAM use a stream ID above 0 only. WINDOW\_UPDATE may use either. A violation is a connection error (`PROTOCOL_ERROR`). | 4 | `frame.rs` |
 | W-FRAME-06 | The reserved bit of the stream ID, and of GOAWAY's `last_stream_id` and WINDOW\_UPDATE's increment, is sent as 0 and ignored on receipt. | 4 | `frame.rs` |
 | W-FRAME-07 | Frame types: 0x0 DATA (`END_STREAM` 0x1), 0x1 HEADERS (`END_STREAM` 0x1, `TUNNEL` 0x2), 0x2 TRAILERS (`END_STREAM` 0x1, required), 0x3 RST\_STREAM, 0x4 SETTINGS, 0x5 PING (`ACK` 0x1), 0x6 GOAWAY, 0x7 WINDOW\_UPDATE, 0x8 HELLO, 0x9 PLACEMENT (`RELEASE` 0x1). | 4 | `tests/properties.rs` |
-| W-STREAM-01 | Server-initiated streams use odd IDs and client-initiated streams use even IDs. ID 0 is the connection. | 5 | Phase 2 |
+
+## Streams (STREAM)
+
+| ID | Rule | DESIGN.md | Checked by |
+| --- | --- | --- | --- |
+| W-STREAM-01 | Server-initiated streams use odd IDs and client-initiated streams use even IDs. ID 0 is the connection. Each side's IDs strictly increase in wire order; an ID is assigned when its first HEADERS frame is written. | 5 | `stream.rs` |
+| W-STREAM-02 | A side retires its connection (graceful shutdown) once its next ID passes 2^31 − 1 − 2^24, well before IDs run out. | 3, 5 | `stream.rs`, `weft-core` `tests/lifecycle.rs` |
+| W-STREAM-03 | Request HEADERS with a reused or lower ID, or with the receiver's own parity, is a connection error (`PROTOCOL_ERROR`). Any frame other than request HEADERS on a never-used ID is a connection error (`PROTOCOL_ERROR`). | 5 | `stream.rs`, `weft-core` `tests/protocol.rs` |
+| W-STREAM-04 | Each half follows its grammar: initiator `HEADERS(request) DATA* TRAILERS?`; responder `HEADERS(informational)* HEADERS(response) DATA* TRAILERS?`, with at most 16 informational heads (more is `ENHANCE_YOUR_CALM`); after a tunnel is accepted, `DATA*` only. Informational heads never carry `END_STREAM`; TRAILERS always does. A frame out of sequence is a stream error (`PROTOCOL_ERROR`). | 5 | `stream.rs`, `tests/state.rs` |
+| W-STREAM-05 | Frames on a closed or skipped stream are absorbed: WINDOW\_UPDATE and RST\_STREAM ignored, HEADERS and TRAILERS HPACK-decoded then discarded, DATA charged to the connection window and refunded at once. No RST\_STREAM is sent in reply to RST\_STREAM. | 5 | `weft-core` `tests/protocol.rs` |
+| W-STREAM-06 | Opening a stream beyond `MAX_CONCURRENT_STREAMS`, or when the accept queue is full, is refused with `REFUSED_STREAM`; the refused request was not processed. A sender queues local requests until a slot is free, within `max_pending_opens` and `open_timeout`. | 5 | `weft-core` `tests/streams.rs` |
+| W-STREAM-07 | Early responses: a responder that drops an unread request body stops returning stream credit for it, keeps refunding connection credit, and sends RST\_STREAM (`NO_ERROR`) once its response has ended. An initiator receiving RST\_STREAM (`NO_ERROR`) after the complete response stops sending and treats the exchange as successful. | 5 | `weft-core` `tests/streams.rs` |
+
+## Flow control (FLOW)
+
+| ID | Rule | DESIGN.md | Checked by |
+| --- | --- | --- | --- |
+| W-FLOW-01 | Only DATA is flow-controlled, counted by payload length on the wire, compressed or not. There is one window per stream and one for the connection. | 8 | `tests/state.rs` |
+| W-FLOW-02 | A WINDOW\_UPDATE increment of 0, or one that pushes a window above 2^31 − 1, is a `FLOW_CONTROL_ERROR`: a stream error for a stream window, a connection error for stream 0. | 8 | `flow.rs` |
+| W-FLOW-03 | DATA beyond a window is a `FLOW_CONTROL_ERROR`, scoped the same way. | 8 | `flow.rs`, `weft-core` `tests/protocol.rs` |
+| W-FLOW-04 | Credit is returned when the application consumes bytes (for compressed bodies, when the decoder takes them in). Discarded DATA is refunded at once. | 8 | `tests/state.rs`, `weft-core` `tests/streams.rs` |
+| W-FLOW-05 | A WINDOW\_UPDATE goes out once half a window is pending, or sooner when the peer holds less than a quarter of the window, so a sender never waits on credit the receiver already has. | 8 | `flow.rs`, `weft-core` `tests/lifecycle.rs` |
+| W-FLOW-06 | Credit reclaim: when the peer's connection credit falls below a quarter of the window, the stream holding the most bytes unread for `reclaim_after` is reset with `CANCEL` and its credit refunded, until credit is above a quarter again. | 8 | `flow.rs`, `weft-core` `tests/lifecycle.rs` |
+| W-FLOW-07 | Credit stall: a stream that has buffered data but no stream credit for `credit_stall_timeout` is reset with `CANCEL`. | 8 | `weft-core` `tests/lifecycle.rs` |
+
+## Shutdown and liveness (LIVE)
+
+| ID | Rule | DESIGN.md | Checked by |
+| --- | --- | --- | --- |
+| W-LIVE-01 | Graceful shutdown is two-phase: GOAWAY with `last_stream_id` 2^31 − 1 and `NO_ERROR`, then a PING; on its ACK or after the notice timeout, a second GOAWAY with the highest peer-initiated stream received. Streams at or below it complete; streams above it were not processed. Neither side opens streams after the notice. | 3 | `weft-core` `tests/protocol.rs`, `tests/lifecycle.rs` |
+| W-LIVE-02 | `last_stream_id` is 0, 2^31 − 1, or an ID of the receiver's parity, and MUST NOT increase between GOAWAY frames (`PROTOCOL_ERROR`). | 3 | `weft-core` driver |
+| W-LIVE-03 | A PING MUST be echoed with `ACK`. After `ping_interval` without receiving anything, a side sends a PING and closes if nothing arrives within `ping_timeout`. It also closes when the transport accepts no bytes for `write_timeout` while data waits. | 3 | `weft-core` `tests/lifecycle.rs` |
+| W-LIVE-04 | A connection error sends one GOAWAY with the code and the real `last_stream_id`, flushes for at most 1 s, then closes. | 3 | `weft-core` `tests/protocol.rs` |
+
+## Abuse limits (ABUSE)
+
+| ID | Rule | DESIGN.md | Checked by |
+| --- | --- | --- | --- |
+| W-ABUSE-01 | More than 200 peer resets of streams the application has not accepted, within 10 s, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs` |
+| W-ABUSE-02 | Peer resets of more than 50% of accepted peer-opened streams, over the last 1,000 (judged from 100 on), is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs` |
+| W-ABUSE-03 | More than 10,000 junk frames (unknown types, empty DATA without `END_STREAM`, frames discarded on closed streams) within 10 s, when they also outnumber useful frames, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs` |
+| W-ABUSE-04 | More than 1,000 queued control replies (PING acknowledgements) is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs` |
 
 ## Error codes (ERR)
 

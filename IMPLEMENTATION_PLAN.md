@@ -167,10 +167,8 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 **Scope**
 
 1. **HTTP surface (M6)**
-   - Trailers in both directions, including oversize trailers, which reset with `HEAD_TOO_LARGE` and are reported to the body's driver.
-   - Informational responses (100, 102, 103), up to 16 per stream.
-   - Early responses end to end.
-   - `Content-Length` checked on both sides, with the exemptions (HEAD, 204, 304, 1xx, tunnels).
+   - Phase 2 already delivers trailers in both directions (including oversize trailers), sending informational responses, early responses, and `Content-Length` checks on both sides, because the driver needed them.
+   - Still to do: delivering informational responses to the requester (today they are counted and dropped), the exemptions for tunnels, and an interop check of each item against hyper.
    - Mapping of every error to its HTTP status in the adapter (431, 502, 503, 504).
 2. **Tunnels (M7)**
    - `Handle::open_tunnel` returning `TunnelOutcome`; `Responder::accept_tunnel`.

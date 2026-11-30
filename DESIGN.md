@@ -154,6 +154,7 @@ Weft needs a reliable, ordered byte stream: TCP, TLS over TCP, a Unix socket, or
 3. **Before the peer's SETTINGS arrive.** A peer MAY send WINDOW\_UPDATE on stream 0 and PING. It MUST NOT open a stream until it has received the peer's SETTINGS. Every stream is therefore opened under the limits the receiver actually advertised, with nothing assumed in between. Both sides send their SETTINGS immediately, so this costs at most one one-way delay, once per connection. On a client connection where both sides set `FEATURES.ADMISSION`, streams also wait until admission completes (section 11).
 4. **Connection window.** The initial connection-level window is 65,535 bytes. A peer that wants more sends WINDOW\_UPDATE on stream 0 right after SETTINGS.
 5. **Handshake timeout.** If the peer's preface and SETTINGS have not both arrived within the handshake timeout (default 10 s), the connection is closed.
+6. **Read while writing.** A peer keeps reading while it writes its preface and SETTINGS, and until its own bytes are out. Two peers that each wrote everything before reading could block each other on a transport with small buffers.
 
 **SETTINGS payload and parameters**
 
@@ -525,7 +526,7 @@ Many streams share one TCP connection. Without credit, one fast stream starves t
 **Backpressure to the application**
 
 - The receiver returns credit when the application **consumes** the bytes, not when they arrive. For an uncompressed body that is when the application reads them. For a compressed body it is when the decoder takes in compressed bytes while producing output for a read. A slow upstream therefore slows the remote sender.
-- Consumed bytes accumulate, and a WINDOW\_UPDATE goes out once at least half of a window has been consumed. Updates are coalesced into at most one frame per stream per write-loop pass.
+- Consumed bytes accumulate, and a WINDOW\_UPDATE goes out once at least half of a window has been consumed, or sooner when the peer holds less than a quarter of the window. Without the second rule, credit reclaim could refund exactly a quarter and leave the peer waiting on credit the receiver already has. Updates are coalesced into at most one frame per stream per write-loop pass.
 - If the application drops a body before its end:
   - The library discards the buffered bytes and refunds their connection credit at once.
   - On the initiator side (a dropped response body), it sends RST\_STREAM (`CANCEL`) unless `END_STREAM` was already received.
@@ -785,7 +786,7 @@ while let Some(inbound) = incoming.next().await {
 - Features in `weft-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
 - `weft-hyper` adds `impl tower::Service<Request<B>> for Handle`, a helper that serves an `Incoming` with any `tower::Service`, and `proxy_tunnel` helpers for both edges.
 
-**Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, a connection window smaller than the stream window, or `max_head_size` above `max_frame_size - 16`.
+**Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, or a connection window smaller than the stream window. `max_head_size` may exceed `max_frame_size - 16`: the defaults are 16,384 for both, and a sender caps heads at `min(MAX_HEAD_SIZE, MAX_FRAME_SIZE - 16)` anyway (section 7).
 
 ## 10. Limits, security, and observability
 
@@ -796,7 +797,7 @@ Every input from the peer is untrusted. Each limit below has a default, a place 
 | Limit | Default | On violation |
 | --- | --- | --- |
 | Concurrent peer-initiated streams | 1,000 | RST\_STREAM `REFUSED_STREAM` |
-| Streams opened but not yet taken by the application (accept queue) | 256 | RST\_STREAM `REFUSED_STREAM` |
+| Streams opened but not yet taken by the application (accept queue) | 256; size it for request bursts, since a burst of heads can arrive in one read | RST\_STREAM `REFUSED_STREAM` |
 | Local requests waiting for a stream slot | 1,024, each for at most 10 s | `Error::Overloaded`, retryable; the edge answers 503 |
 | Bytes buffered across every connection in the process | `memory_budget`; off in `weft-core`, set by `weft-cluster` (below) | Credit and body polling slow down; a cluster node stops admitting clients |
 | Decoded head or trailer size | 16,384 bytes | RST\_STREAM `HEAD_TOO_LARGE` |
@@ -837,7 +838,8 @@ A server holding many client connections should size `initial_connection_window`
 A server cannot afford every connection's worst case at once: 1,000 client connections at the defaults above could pin about 58 GiB. A `MemoryBudget` handle, passed through `Config` and shared by every connection in the process, caps the total. It turns overload into backpressure instead of failures:
 
 - **Receive side.** Connection-level credit is granted out of the budget. Every connection may always hold 64 KiB of credit, so none can deadlock; beyond that, a WINDOW\_UPDATE on stream 0 goes out only while the budget has room. Under pressure, peers slow down instead of connections failing.
-- **Send side.** Send buffers, `ReplayBody` buffers, and zstd encoder contexts draw from the same budget. When it is exhausted, pumps stop polling application bodies, and a half that would have been compressed is sent uncompressed instead of waiting for an encoder.
+- **Send side.** Send buffers and zstd encoder contexts draw from the same budget. When it is exhausted, pumps stop polling application bodies, and a half that would have been compressed is sent uncompressed instead of waiting for an encoder. Like the 64 KiB receive floor, each connection may always buffer `stream_send_buffer` (64 KiB) of outgoing data outside the budget, so no connection deadlocks waiting for memory that others hold. `ReplayBody` buffers are not counted yet.
+- **Fairness.** One connection reserves at most a quarter of the budget for its receive window, so a single busy connection cannot take the memory every other connection needs to send.
 - **Decoder contexts** stay bounded per connection by `MAX_COMPRESSED_STREAMS`.
 - **Admission.** When usage stays above 90% for 10 s, a cluster node marks itself in gossip as not accepting clients, so placement moves new clients elsewhere, and it refuses new client connections with `ENHANCE_YOUR_CALM`. Clients already connected keep working. The node accepts clients again once usage falls below 80%.
 
@@ -1260,6 +1262,15 @@ Each decision below is a proposal. Change any of them before implementation star
 - A QUIC transport, which would remove TCP head-of-line blocking.
 
 ## 15. Changes
+
+**v0.4.1: findings from implementing phase 2**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Handshake | Unspecified whether a peer reads while writing its preface and SETTINGS | It keeps reading until its own bytes are out (section 3) | Two peers that wrote first could block each other on small transport buffers; found by the 1-byte-pipe chaos tests |
+| WINDOW\_UPDATE timing | Once half a window is pending | Also when the peer holds less than a quarter (section 8) | Credit reclaim refunded exactly a quarter, below the half-window threshold, and the connection stalled |
+| Memory budget, send side | Pumps waited on the budget | 64 KiB per connection outside the budget, and a quarter-of-budget cap on any one connection's receive reservation (section 10) | One connection's receive reservation could take the whole budget and stop every pump |
+| Config validation | `max_head_size` above `max_frame_size - 16` rejected | Allowed (section 9) | The defaults (16,384 for both) failed their own check; senders cap heads anyway |
 
 **v0.4: second review**
 

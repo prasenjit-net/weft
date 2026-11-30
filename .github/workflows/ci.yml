@@ -56,9 +56,16 @@ jobs:
         run: cargo test -p weft-proto --no-default-features
       - name: More property-test cases
         if: matrix.rust == 'stable'
-        run: cargo test -p weft-proto --test properties --release
+        run: cargo test -p weft-proto --release
         env:
           PROPTEST_CASES: "2000"
+      - name: More hostile-I/O seeds
+        if: matrix.rust == 'stable'
+        run: cargo test -p weft-core --test chaos --release
+        env:
+          WEFT_CHAOS_SEEDS: "200"
+      - name: weft-core without zstd
+        run: cargo test -p weft-core --no-default-features
 
   layering:
     name: weft-proto stays runtime-free

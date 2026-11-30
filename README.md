@@ -8,12 +8,12 @@ Weft carries HTTP messages over one persistent, multiplexed, compressed TCP conn
 
 ## Status
 
-Phase 1 of 5: the wire codecs in `weft-proto` are implemented and tested. The other crates are placeholders until their phases.
+Phase 2 of 5: the wire codecs (`weft-proto`) and the connection engine (`weft-core`) are implemented and tested. `weft-hyper` and `weft-cluster` are placeholders until their phases.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
-| `weft-proto` | Sans-IO codecs: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies | Phase 1 |
-| `weft-core` | tokio driver: handshake, streams, flow control, `Handle` and `Incoming` | Phase 2 |
+| `weft-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | Phases 1 and 2 |
+| `weft-core` | tokio driver: handshake, streams, flow control, shutdown, `Handle`, `Incoming`, `Responder`, `RecvBody`, `ReplayBody`, `MemoryBudget` | Phase 2 |
 | `weft-hyper` | hyper and tower glue, tunnel helpers, examples | Phase 3 |
 | `weft-cluster` | Cluster admission, placement, pools, forwarding | Phase 5 |
 
@@ -24,7 +24,8 @@ Requires Rust 1.88 or later.
 ```sh
 cargo test --workspace --all-features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-PROPTEST_CASES=10000 cargo test -p weft-proto --test properties --release   # longer property run
+PROPTEST_CASES=10000 cargo test -p weft-proto --release                      # longer property runs
+WEFT_CHAOS_SEEDS=1000 cargo test -p weft-core --test chaos --release         # hostile-I/O run
 cargo deny check
 ```
 
