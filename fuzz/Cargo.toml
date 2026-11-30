@@ -1,0 +1,43 @@
+[package]
+name = "weft-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bytes = "1"
+http = "1"
+weft-proto = { path = "../crates/weft-proto" }
+
+# One binary per target; see README.md for how to run them.
+[[bin]]
+name = "frame_decoder"
+path = "fuzz_targets/frame_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpack_decoder"
+path = "fuzz_targets/hpack_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "head_decoder"
+path = "fuzz_targets/head_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "body_decoder"
+path = "fuzz_targets/body_decoder.rs"
+test = false
+doc = false
+bench = false
