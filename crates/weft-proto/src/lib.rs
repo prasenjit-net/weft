@@ -12,6 +12,9 @@
 //! - [`hpack`]: HPACK with never-indexed fields and bounded decoding.
 //! - [`head`]: mapping between `http` messages and heads, with validation.
 //! - [`body`]: the zstd body codec and the compression policy.
+//! - [`stream`], [`flow`], [`abuse`]: stream IDs and half grammars,
+//!   flow-control windows and credit reclaim, and abuse counters. Time is
+//!   passed in, so these are deterministic.
 //!
 //! All input is treated as untrusted. Decoders return errors carrying the
 //! code to send and whether it ends the connection or one stream; they never
@@ -28,13 +31,16 @@
     )
 )]
 
+pub mod abuse;
 pub mod admission;
 pub mod body;
 pub mod error;
+pub mod flow;
 pub mod frame;
 pub mod head;
 pub mod hpack;
 pub mod settings;
+pub mod stream;
 mod validate;
 
 pub use error::{Error, ErrorCode, Result, Scope};
