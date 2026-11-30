@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+/fuzz/target
+/fuzz/corpus/*/.tmp*
+/fuzz/artifacts
+.DS_Store
