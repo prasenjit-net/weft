@@ -25,7 +25,7 @@ async fn fetch(tcp: tokio::net::TcpStream) -> Result<Bytes, Box<dyn std::error::
 }
 ```
 
-**Status.** `0.1.0-alpha.1` is a pre-release of the code that will become 0.1.0. The protocol, the design, and the test suites are in the repository.
+**Status.** `0.1.0`, the first release. Before 1.0, a minor version may break the API. The protocol, the design, and the test suites are in the repository.
 
 AI coding agents: see [llms.txt](https://github.com/prasenjit-net/weft/blob/main/llms.txt) for guides, recipes, and an API reference.
 

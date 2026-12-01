@@ -72,7 +72,7 @@ async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
 
 The `cluster_node` and `cluster_client` examples run a three-node cluster on localhost.
 
-**Status.** A pre-release (`0.1.0-alpha.1`): implemented and tested in one process with a simulated network (DESIGN.md section 12, "Cluster"), but not yet run in a real deployment.
+**Status.** Released at `0.1.0` with the other crates: implemented and tested in one process with a simulated network (DESIGN.md section 12, "Cluster"), but not yet run in a real deployment.
 
 AI coding agents: see [llms.txt](https://github.com/prasenjit-net/weft/blob/main/llms.txt) for guides, recipes, and an API reference.
 

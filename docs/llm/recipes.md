@@ -19,13 +19,13 @@ Contents:
 
 ## 1. Dependencies
 
-The crates are published as a pre-release, so name the version exactly; `"0.1"` does not match `0.1.0-alpha.1`.
+The crates are released together at one version. Keep them on the same one.
 
 ```toml
 [dependencies]
-weftmux-core = "0.1.0-alpha.1"
-weftmux-hyper = "0.1.0-alpha.1"      # edge Forwarder, origin UpstreamProxy / serve
-# weftmux-cluster = "0.1.0-alpha.1"  # only for multi-node clusters
+weftmux-core = "0.1"
+weftmux-hyper = "0.1"      # edge Forwarder, origin UpstreamProxy / serve
+# weftmux-cluster = "0.1"  # only for multi-node clusters
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 http = "1"
 bytes = "1"

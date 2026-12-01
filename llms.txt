@@ -2,7 +2,7 @@
 
 > Rust crates implementing WEFT/1: HTTP requests and responses carried over one persistent, multiplexed, zstd-compressed connection (TCP, TLS, or any byte stream). The main use is a reverse tunnel: a service behind NAT dials out to a public edge, and the edge sends browser requests, WebSockets included, back down that connection. An optional cluster layer spreads clients across several edge nodes and forwards requests between them.
 
-- Version `0.1.0-alpha.1` (pre-release: depend on it with that exact string). Rust 1.88+, edition 2024, tokio only. MIT OR Apache-2.0.
+- Version `0.1.0` (depend on `"0.1"`; before 1.0, 0.2 may break the API). Rust 1.88+, edition 2024, tokio only. MIT OR Apache-2.0.
 - Crates: `weftmux-core` (the connection), `weftmux-hyper` (hyper glue: `Forwarder` at the edge, `UpstreamProxy` / `serve` at the origin), `weftmux-cluster` (multi-node), `weftmux-proto` (sans-IO codecs), and `weftmux` (an umbrella crate re-exporting the others behind features `hyper`, `cluster`, `gossip`).
 - The core API: `let (handle, incoming, connection) = handshake(io, Role::Server | Role::Client, Config::default()).await?; tokio::spawn(connection);`, then `handle.send_request(req)` to send and `incoming.next()` → `Inbound { request, responder }` to answer.
 - The library does not authenticate peers (use TLS with client certificates) and `weftmux-core` does not reconnect (loop on dial + `handshake`; `handle.draining()` says when).

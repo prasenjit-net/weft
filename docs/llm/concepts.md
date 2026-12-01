@@ -30,7 +30,7 @@ Use it when you control both ends and need HTTP to reach something that can only
 
 Most programs need `weftmux-core` plus `weftmux-hyper`. Default feature: `zstd` (compression). Without it, compression is never offered or accepted.
 
-Version: `0.1.0-alpha.1`, a pre-release. Cargo needs the exact version string (`"0.1.0-alpha.1"`). Rust 1.88+, edition 2024, tokio only.
+Version: `0.1.0`. Depend on `"0.1"`: before 1.0, a minor version (0.2) may break the API. Rust 1.88+, edition 2024, tokio only.
 
 ## The three things `handshake` returns
 

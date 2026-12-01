@@ -11,15 +11,15 @@ weftmux implements `WEFT/1` (Weft for short), a protocol that carries HTTP messa
 
 ## Status
 
-All five phases are implemented. Every crate is published on crates.io as `0.1.0-alpha.1`, a pre-release of 0.1.0. The core crates (`weftmux-proto`, `weftmux-core`, `weftmux-hyper`) meet the 0.1.0 release bar; `weftmux-cluster` is tested in one process with a simulated network.
+All five phases are implemented, and every crate is released on crates.io as `0.1.0`. The core crates (`weftmux-proto`, `weftmux-core`, `weftmux-hyper`) meet the 0.1.0 release bar; `weftmux-cluster` is tested in one process with a simulated network, but has not yet run in a real deployment.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
-| `weftmux` | The umbrella crate: re-exports the others, with features `hyper`, `cluster`, and `gossip` | 0.1.0-alpha.1 |
-| `weftmux-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | 0.1.0-alpha.1 |
-| `weftmux-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | 0.1.0-alpha.1 |
-| `weftmux-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | 0.1.0-alpha.1 |
-| `weftmux-cluster` | `Node` (admission, placement, join tokens, revocation, peer links, forwarding), `ClientPool`, `Membership` over `chitchat` gossip | 0.1.0-alpha.1 |
+| `weftmux` | The umbrella crate: re-exports the others, with features `hyper`, `cluster`, and `gossip` | 0.1.0 |
+| `weftmux-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | 0.1.0 |
+| `weftmux-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | 0.1.0 |
+| `weftmux-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | 0.1.0 |
+| `weftmux-cluster` | `Node` (admission, placement, join tokens, revocation, peer links, forwarding), `ClientPool`, `Membership` over `chitchat` gossip | 0.1.0 |
 
 ## Trying it
 
