@@ -13,7 +13,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -24,10 +24,10 @@ categories = ["network-programming", "web-programming::http-server"]
 [workspace.dependencies]
 # The family's own crates. A release bumps these versions with
 # `workspace.package.version` above (RELEASING.md).
-weftmux-proto = { path = "crates/weftmux-proto", version = "0.1.0-alpha.1", default-features = false }
-weftmux-core = { path = "crates/weftmux-core", version = "0.1.0-alpha.1", default-features = false }
-weftmux-hyper = { path = "crates/weftmux-hyper", version = "0.1.0-alpha.1" }
-weftmux-cluster = { path = "crates/weftmux-cluster", version = "0.1.0-alpha.1", default-features = false }
+weftmux-proto = { path = "crates/weftmux-proto", version = "0.1.0", default-features = false }
+weftmux-core = { path = "crates/weftmux-core", version = "0.1.0", default-features = false }
+weftmux-hyper = { path = "crates/weftmux-hyper", version = "0.1.0" }
+weftmux-cluster = { path = "crates/weftmux-cluster", version = "0.1.0", default-features = false }
 bytes = "1.10"
 http = "1.3"
 thiserror = "2"

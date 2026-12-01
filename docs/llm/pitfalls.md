@@ -17,7 +17,7 @@ The rules code using weftmux must follow, the mistakes that compile but misbehav
 11. **Route around draining connections.** In a `Forwarder::with_router` closure, skip handles where `is_draining()` is true. `is_closed()` alone lets new requests hit a connection that will refuse them.
 12. **Retry only what is retryable, and only with a replayed body.** Check `SendError::is_retryable()`, take the head from `into_head()`, and the body from `Rewind::rewind()`. Never resend a body you already gave to `send_request`.
 13. **Match `Error` with a wildcard arm.** It is `#[non_exhaustive]`, as are `Config`, `NodeConfig`, `NodeMetrics`, and `PoolMetrics`. Build `Config` with `Config::builder()` or mutate `Config::default()`; a struct literal does not compile.
-14. **Pin the pre-release version.** `weftmux-core = "0.1.0-alpha.1"`. A requirement of `"0.1"` does not match pre-releases.
+14. **Keep every weftmux crate on the same version.** They are released together; depend on `"0.1"` for each. Before 1.0, 0.2 may break the API, and mixing versions gives two incompatible copies of types such as `Handle`.
 15. **Keep callbacks cheap.** `metrics::Observer` methods and `ext::OnInformational` run on the connection's driver task. Blocking there stalls every stream on the connection.
 
 ## Mistakes that compile but misbehave

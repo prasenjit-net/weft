@@ -2,24 +2,16 @@
 
 All notable changes to the weftmux crates. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates follow [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may break the API.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-01
 
-### Added
+The first stable release of `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`, and the umbrella `weftmux`, implementing `WEFT/1` as specified in DESIGN.md (draft v0.4, with the changes through v0.4.7 in its section 15) and `spec/WEFT-1.md`. The crates were renamed from `weft-*` to `weftmux-*` before publishing, because `weft-core` and `weft` are other projects' crates; the protocol keeps the name `WEFT/1`. The crates share one version, so `weftmux-cluster` is released at 0.1.0 too; it is tested in one process with a simulated network, but has not yet run in a real deployment. Before 1.0, a minor version (0.2) may break the API.
 
-- Guides for AI coding agents: `llms.txt` and `docs/llm/` (concepts, recipes, API references for the three main crates, and rules and troubleshooting). Their code is compiled, and run where it can be, by the unpublished `weftmux-docs-check` crate, so `cargo test --workspace` fails when a guide falls out of step with the API.
+### Since 0.1.0-alpha.1
 
-### Fixed
-
-- `weftmux-hyper`: the `reverse_server` example now skips draining connections when routing, as its documentation said; before, it skipped only closed ones, so new requests could reach a connection that would refuse them.
-- `weftmux-hyper`: `Forwarder::forward`'s documentation lists 504, which timeouts produce.
-
-## [0.1.0-alpha.1] - 2026-12-01
-
-A pre-release of the code that becomes 0.1.0, published to claim the crate names: `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`, and `weftmux`, a new umbrella crate that re-exports the others (the cluster behind the `cluster` and `gossip` features). Everything listed under 0.1.0 below is included, and `weftmux-cluster` as described there. The API may still change before 0.1.0.
-
-## [0.1.0] - unreleased
-
-The first release of `weftmux-proto`, `weftmux-core`, and `weftmux-hyper`, implementing `WEFT/1` as specified in DESIGN.md v0.4.3 and `spec/WEFT-1.md`. The crates were renamed from `weft-*` to `weftmux-*` before publishing, because `weft-core` and `weft` are other projects' crates; the protocol keeps the name `WEFT/1`. `weftmux-cluster` is published with it as a pre-release only.
+- Added guides for AI coding agents: `llms.txt` and `docs/llm/` (concepts, recipes, API references for the three main crates, and rules and troubleshooting). Their code is compiled, and run where it can be, by the unpublished `weftmux-docs-check` crate, so `cargo test --workspace` fails when a guide falls out of step with the API.
+- The examples print an access log. The edge (`reverse_server`, `cluster_node`) gives each request an `x-request-id`, kept if the browser sent one, and every hop prints it, so one request can be followed across terminals.
+- Fixed: the `reverse_server` example now skips draining connections when routing, as its documentation said; before, it skipped only closed ones, so new requests could reach a connection that would refuse them.
+- Fixed: `Forwarder::forward`'s documentation lists 504, which timeouts produce.
 
 ### weftmux-proto
 
@@ -49,7 +41,7 @@ The first release of `weftmux-proto`, `weftmux-core`, and `weftmux-hyper`, imple
 - `UpstreamProxy` and `serve`: answer requests arriving over Weft from an HTTP/1.1 upstream or any tower service.
 - Examples: `reverse_server`, `tunnel_client`, and `demo_upstream`.
 
-### weftmux-cluster (not released with 0.1.0)
+### weftmux-cluster
 
 - `Node`: admission through an `Admit` hook, with join tokens, revocation, duplicate-ID displacement, admission rate limiting, and memory-based refusal; deterministic placement with landing-connection release; peer links; forwarding with replay, deadlines, and power-of-two-choices load balancing; tunnels relayed hop by hop; metrics.
 - `ClientPool`: bootstrap, parallel dials, the view-agreement rule, make-before-break, backoff with full jitter, and a merged `incoming()`.
@@ -62,3 +54,7 @@ The first release of `weftmux-proto`, `weftmux-core`, and `weftmux-hyper`, imple
 - Five fuzz targets, including a whole connection fed arbitrary bytes, with a committed corpus. Before release they ran for more than 25 CPU-hours with no findings.
 - Criterion benchmarks with a recorded baseline (BENCHMARKS.md).
 - A multi-node cluster harness in one process, with placement vectors, membership changes, failures, partitions, reconnect storms, skewed clocks, and the M10 bar.
+
+## [0.1.0-alpha.1] - 2026-12-01
+
+A pre-release of the code that becomes 0.1.0, published to claim the crate names: `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`, and `weftmux`, a new umbrella crate that re-exports the others (the cluster behind the `cluster` and `gossip` features). Everything listed under 0.1.0 above was included, except the changes since 0.1.0-alpha.1. The API may still change before 0.1.0.

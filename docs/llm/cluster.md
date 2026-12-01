@@ -25,7 +25,7 @@ Runnable in-process example: [recipes.md §10](recipes.md#10-a-cluster-in-one-pr
 ## Dependencies
 
 ```toml
-weftmux-cluster = "0.1.0-alpha.1"   # default features: gossip (chitchat), zstd
+weftmux-cluster = "0.1"   # default features: gossip (chitchat), zstd
 ```
 
 Without the `gossip` feature, implement `Membership` yourself.

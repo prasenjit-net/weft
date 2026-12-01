@@ -1320,7 +1320,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "weftmux"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "http",
@@ -1334,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "weftmux-cluster"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "chitchat",
@@ -1355,7 +1355,7 @@ dependencies = [
 
 [[package]]
 name = "weftmux-core"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "weftmux-hyper"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "bytes",
@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "weftmux-proto"
-version = "0.1.0-alpha.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
