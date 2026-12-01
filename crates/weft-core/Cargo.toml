@@ -28,6 +28,7 @@ zstd = ["weft-proto/zstd"]
 weft-proto = { workspace = true }
 http-body-util.workspace = true
 proptest.workspace = true
+peak_alloc.workspace = true
 tokio = { workspace = true, features = ["full", "test-util"] }
 
 [lints]

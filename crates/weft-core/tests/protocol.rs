@@ -6,44 +6,11 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use common::*;
-use http_body_util::{BodyExt, Full};
-use weft_core::{Config, Incoming, Role, handshake};
+use weft_core::Config;
 use weft_proto::{ErrorCode, Frame, Settings, StreamId};
 
 fn id(n: u32) -> StreamId {
     StreamId::new(n).unwrap()
-}
-
-/// The library as server, a raw client on the other end.
-async fn server_with_raw_client(
-    cfg: Config,
-) -> (
-    RawPeer,
-    Incoming,
-    tokio::task::JoinHandle<Result<(), weft_core::Error>>,
-    weft_core::Handle,
-) {
-    let (a, b) = tokio::io::duplex(256 * 1024);
-    let (lib, raw) = tokio::join!(
-        handshake(a, Role::Server, cfg),
-        RawPeer::connect(b, Settings::default(), 0)
-    );
-    let (handle, incoming, conn) = lib.unwrap();
-    (raw, incoming, tokio::spawn(conn), handle)
-}
-
-fn answer_all(mut incoming: Incoming) {
-    tokio::spawn(async move {
-        while let Some(Ok(inbound)) = incoming.next().await {
-            tokio::spawn(async move {
-                let _ = inbound.request.into_body().collect().await;
-                let _ = inbound
-                    .responder
-                    .send_response(http::Response::new(Full::new(Bytes::from_static(b"ok"))))
-                    .await;
-            });
-        }
-    });
 }
 
 async fn response_status(raw: &mut RawPeer, stream: u32) -> bool {

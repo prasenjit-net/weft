@@ -292,3 +292,98 @@ pub fn goaway_code(f: &weft_proto::Frame) -> Option<weft_proto::ErrorCode> {
         _ => None,
     }
 }
+
+/// The library as server, a raw client on the other end.
+pub async fn server_with_raw_client(
+    cfg: Config,
+) -> (
+    RawPeer,
+    Incoming,
+    tokio::task::JoinHandle<Result<(), weft_core::Error>>,
+    weft_core::Handle,
+) {
+    let (a, b) = tokio::io::duplex(256 * 1024);
+    let (lib, raw) = tokio::join!(
+        handshake(a, Role::Server, cfg),
+        RawPeer::connect(b, weft_proto::Settings::default(), 0)
+    );
+    let (handle, incoming, conn) = lib.unwrap();
+    (raw, incoming, tokio::spawn(conn), handle)
+}
+
+pub fn answer_all(mut incoming: Incoming) {
+    tokio::spawn(async move {
+        while let Some(Ok(inbound)) = incoming.next().await {
+            tokio::spawn(async move {
+                let _ = inbound.request.into_body().collect().await;
+                let _ = inbound
+                    .responder
+                    .send_response(http::Response::new(Full::new(Bytes::from_static(b"ok"))))
+                    .await;
+            });
+        }
+    });
+}
+
+/// The library as server; the raw client advertises `settings` and adds
+/// `conn_window_update` to the connection window.
+pub async fn server_with_client(
+    cfg: Config,
+    settings: weft_proto::Settings,
+    conn_window_update: u32,
+) -> (RawPeer, Incoming) {
+    let (a, b) = tokio::io::duplex(256 * 1024);
+    let (lib, raw) = tokio::join!(
+        handshake(a, Role::Server, cfg),
+        RawPeer::connect(b, settings, conn_window_update)
+    );
+    let (_handle, incoming, conn) = lib.unwrap();
+    tokio::spawn(conn);
+    (raw, incoming)
+}
+
+/// Answers every request with `size` bytes of `content_type`, made 16 KiB
+/// at a time as the driver pulls them, like a file being streamed. Text
+/// types get compressible lines; anything else gets noise.
+pub fn answer_lazily(mut incoming: Incoming, content_type: &'static str, size: usize) {
+    tokio::spawn(async move {
+        while let Some(Ok(inbound)) = incoming.next().await {
+            tokio::spawn(async move {
+                let res = http::Response::builder()
+                    .header("content-type", content_type)
+                    .body(StreamBody::new(Chunks {
+                        left: size,
+                        text: content_type.starts_with("text/"),
+                    }))
+                    .unwrap();
+                let _ = inbound.responder.send_response(res).await;
+            });
+        }
+    });
+}
+
+/// `left` bytes in fresh 16 KiB chunks: text lines or noise.
+pub struct Chunks {
+    pub left: usize,
+    pub text: bool,
+}
+
+impl futures_core::Stream for Chunks {
+    type Item = Result<Frame<Bytes>, Infallible>;
+    fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.left == 0 {
+            return Poll::Ready(None);
+        }
+        let n = self.left.min(16 * 1024);
+        self.left -= n;
+        let chunk = if self.text {
+            text(n)
+        } else {
+            let noise: Vec<u8> = (0..n as u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+                .collect();
+            Bytes::from(noise)
+        };
+        Poll::Ready(Some(Ok(Frame::data(chunk))))
+    }
+}
