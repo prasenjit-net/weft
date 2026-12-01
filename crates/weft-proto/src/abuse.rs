@@ -56,10 +56,18 @@ impl SlidingCount {
 }
 
 /// The share of peer-opened streams the peer reset after the application
-/// accepted them, over the last `window` streams (W-ABUSE-02).
+/// accepted them, over the last `window` streams opened (W-ABUSE-02).
+///
+/// Every stream counts when it opens, and is marked if the peer later
+/// resets it. Counting streams only when they finish would let resets of
+/// long-lived streams (event streams, long polls) outweigh the healthy ones
+/// that are still running, and flag ordinary browser navigation.
 #[derive(Clone, Debug)]
 pub struct ResetShare {
+    /// Whether each of the last `window` opened streams was reset.
     outcomes: VecDeque<bool>,
+    /// Sequence number of `outcomes[0]`.
+    base: u64,
     resets: usize,
     window: usize,
 }
@@ -69,25 +77,44 @@ impl ResetShare {
     pub fn new(window: usize) -> Self {
         Self {
             outcomes: VecDeque::with_capacity(window.min(4096)),
+            base: 0,
             resets: 0,
             window: window.max(1),
         }
     }
 
-    /// Records whether a finished peer-opened stream was reset by the peer.
-    pub fn record(&mut self, reset_by_peer: bool) {
-        if self.outcomes.len() == self.window && self.outcomes.pop_front() == Some(true) {
-            self.resets -= 1;
+    /// Records a newly opened stream; returns its sequence number for
+    /// [`ResetShare::reset`].
+    pub fn open(&mut self) -> u64 {
+        if self.outcomes.len() == self.window {
+            if self.outcomes.pop_front() == Some(true) {
+                self.resets -= 1;
+            }
+            self.base += 1;
         }
-        self.outcomes.push_back(reset_by_peer);
-        if reset_by_peer {
+        self.outcomes.push_back(false);
+        self.base + self.outcomes.len() as u64 - 1
+    }
+
+    /// Marks the stream with sequence number `seq` as reset by the peer.
+    /// A stream that has left the window, or was already marked, is ignored.
+    pub fn reset(&mut self, seq: u64) {
+        let Some(i) = seq.checked_sub(self.base) else {
+            return;
+        };
+        if let Some(slot) = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.outcomes.get_mut(i))
+            && !*slot
+        {
+            *slot = true;
             self.resets += 1;
         }
     }
 
-    /// True if more than `max_percent` of the recorded streams were reset.
-    /// Judged only once at least `min_samples` streams are recorded, so one
-    /// early cancellation does not count as an attack.
+    /// True if more than `max_percent` of the window was reset. Judged only
+    /// once at least `min_samples` streams have opened, so one early
+    /// cancellation does not count as an attack.
     pub fn exceeds(&self, max_percent: u32, min_samples: usize) -> bool {
         let n = self.outcomes.len();
         n >= min_samples && self.resets * 100 > n * max_percent as usize
@@ -144,16 +171,50 @@ mod tests {
     fn w_abuse_02_reset_share() {
         let mut s = ResetShare::new(1000);
         for i in 0..200 {
-            s.record(i % 3 == 0);
+            let seq = s.open();
+            if i % 3 == 0 {
+                s.reset(seq);
+                s.reset(seq); // counted once
+            }
         }
         assert!(!s.exceeds(50, 100), "a third reset is fine");
         for _ in 0..300 {
-            s.record(true);
+            let seq = s.open();
+            s.reset(seq);
         }
         assert!(s.exceeds(50, 100));
         let mut early = ResetShare::new(1000);
-        early.record(true);
+        let seq = early.open();
+        early.reset(seq);
         assert!(!early.exceeds(50, 100), "too few samples");
+    }
+
+    #[test]
+    fn w_abuse_02_streams_still_running_count() {
+        // 100 long-lived streams open; 40 are cancelled while the other 60
+        // are still running. 40% is under the limit.
+        let mut s = ResetShare::new(1000);
+        let seqs: Vec<u64> = (0..100).map(|_| s.open()).collect();
+        for &seq in &seqs[..40] {
+            s.reset(seq);
+        }
+        assert!(!s.exceeds(50, 100));
+    }
+
+    #[test]
+    fn w_abuse_02_old_streams_leave_the_window() {
+        let mut s = ResetShare::new(10);
+        let old: Vec<u64> = (0..10).map(|_| s.open()).collect();
+        for &seq in &old {
+            s.reset(seq);
+        }
+        assert!(s.exceeds(50, 10));
+        for _ in 0..10 {
+            s.open();
+        }
+        assert!(!s.exceeds(50, 10), "resets aged out with their streams");
+        s.reset(old[0]); // left the window: ignored
+        assert!(!s.exceeds(0, 10));
     }
 
     #[test]

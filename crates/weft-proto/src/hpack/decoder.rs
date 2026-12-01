@@ -145,6 +145,9 @@ fn read_string(block: &[u8], pos: &mut usize) -> Result<Bytes> {
     if huffman_coded {
         let mut out = Vec::with_capacity(len + len / 2);
         huffman::decode(raw, &mut out).map_err(|_| error("bad HPACK Huffman string"))?;
+        // Decoded values can outlive the head (a queued request keeps
+        // them), so do not keep the spare capacity with them.
+        out.shrink_to_fit();
         Ok(Bytes::from(out))
     } else {
         Ok(Bytes::copy_from_slice(raw))

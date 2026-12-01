@@ -49,8 +49,10 @@ pub enum Role {
     Client,
 }
 
-/// Estimated memory of one zstd encoder context (DESIGN.md section 10).
-const ENCODER_ESTIMATE: usize = 1024 * 1024;
+/// Memory of one zstd encoder context at the defaults (level 3, window log
+/// 17), charged to the memory budget: measured at 1.62 MiB with zstd 1.6.0
+/// (`weft-proto` `tests/zstd_contexts.rs`), rounded up (DESIGN.md section 10).
+const ENCODER_ESTIMATE: usize = 1792 * 1024;
 /// Credit every connection may always hold, whatever the budget.
 const BASE_WINDOW: u32 = 65_535;
 /// Bytes read past the peer's SETTINGS while the handshake still writes.
@@ -403,6 +405,8 @@ struct Stream {
     on_informational: Option<OnInformational>,
     // ---- peer requests
     accepted: Option<Arc<AtomicBool>>,
+    /// Sequence number in the reset-share window (W-ABUSE-02).
+    share_seq: u64,
     // ---- tunnels
     tunnel: TunnelPhase,
     tunnel_rx: Option<UnboundedReceiver<RecvEvent>>,
@@ -474,6 +478,7 @@ impl Stream {
             key: None,
             on_informational: None,
             accepted: None,
+            share_seq: 0,
             tunnel: TunnelPhase::None,
             tunnel_rx: None,
             tunnel_reset: None,
@@ -885,7 +890,9 @@ impl<T> Driver<T> {
                 code,
                 ..
             } => self.on_goaway(last_stream_id, code),
-            Frame::WindowUpdate { stream, increment } => self.on_window_update(stream, increment),
+            Frame::WindowUpdate { stream, increment } => {
+                self.on_window_update(stream, increment, now)
+            }
             Frame::Hello(_) | Frame::Placement { .. } | Frame::Unknown { .. } => {
                 // Cluster admission is not negotiated in weft-core alone; a
                 // side that did not set ADMISSION ignores these.
@@ -894,6 +901,13 @@ impl<T> Driver<T> {
         };
         match result {
             Ok(()) => {}
+            Err(Fault::Stream(_, _)) if self.control.len() >= self.config.max_control_queue => {
+                // A RST_STREAM reply is a control reply like a PING
+                // acknowledgement: a peer that provokes them faster than it
+                // reads them is cut off (W-ABUSE-04).
+                let code = ErrorCode::ENHANCE_YOUR_CALM;
+                self.connection_error(code, Error::Protocol(code));
+            }
             Err(Fault::Stream(sid, code)) => {
                 self.reset_stream(if sid.is_zero() { id } else { sid }, code)
             }
@@ -970,6 +984,11 @@ impl<T> Driver<T> {
             .get_mut(&id)
             .ok_or(Fault::Connection(ErrorCode::INTERNAL_ERROR))?;
         if len > 0 {
+            // The payload shares its allocation with the read buffer, so an
+            // unread payload would pin a whole buffer block. Copy it out so
+            // the heap held by unread bodies matches the bytes counted
+            // against the window (DESIGN.md section 10).
+            let payload = Bytes::copy_from_slice(&payload);
             match &s.recv_tx {
                 Some(tx) if tx.send(RecvEvent::Data(payload)).is_ok() => s.unread += len,
                 _ => {
@@ -1113,6 +1132,7 @@ impl<T> Driver<T> {
             request: http::Request::from_parts(parts, body),
             responder,
         };
+        s.share_seq = self.reset_share.open();
         self.streams.insert(id, s);
         self.peer_open += 1;
         self.observer.stream_opened(false);
@@ -1348,10 +1368,8 @@ impl<T> Driver<T> {
 
     fn on_rst(&mut self, id: StreamId, code: ErrorCode, now: Instant) -> FrameResult {
         if !self.streams.contains_key(&id) {
-            return match self.ids.classify(id) {
-                Unknown::Closed => Ok(()),
-                _ => Err(Fault::Connection(ErrorCode::PROTOCOL_ERROR)),
-            };
+            // Absorbed on a closed stream, so it counts as junk (W-ABUSE-03).
+            return self.unknown_stream(id, now);
         }
         self.useful(now);
         let s = self
@@ -1370,7 +1388,7 @@ impl<T> Driver<T> {
                 return Err(Fault::Connection(ErrorCode::ENHANCE_YOUR_CALM));
             }
             if accepted {
-                self.reset_share.record(true);
+                self.reset_share.reset(s.share_seq);
                 if self
                     .reset_share
                     .exceeds(self.config.max_accepted_reset_percent, 100)
@@ -1408,29 +1426,29 @@ impl<T> Driver<T> {
     }
 
     fn on_ping(&mut self, ack: bool, payload: [u8; 8], now: Instant) -> FrameResult {
-        self.useful(now);
         if !ack {
+            self.useful(now);
             if self.control.len() >= self.config.max_control_queue {
                 return Err(Fault::Connection(ErrorCode::ENHANCE_YOUR_CALM));
             }
             self.control.push_back(Frame::Ping { ack: true, payload });
             return Ok(());
         }
+        let notice_ack = matches!(
+            self.goaway_sent,
+            Some(GoawaySent::Notice { payload: p, .. }) if p == payload
+        );
         match payload[0] {
-            PING_KEEPALIVE => {
+            PING_KEEPALIVE if self.keepalive_sent.is_some() => {
                 if let Some(sent) = self.keepalive_sent.take() {
                     self.observer.ping_rtt(now - sent);
                 }
             }
-            PING_SHUTDOWN => {
-                if let Some(GoawaySent::Notice { payload: p, .. }) = self.goaway_sent
-                    && p == payload
-                {
-                    self.send_final_goaway(now);
-                }
-            }
-            _ => {}
+            PING_SHUTDOWN if notice_ack => self.send_final_goaway(now),
+            // An acknowledgement of nothing we sent (W-ABUSE-03).
+            _ => return self.count_junk(now),
         }
+        self.useful(now);
         Ok(())
     }
 
@@ -1474,7 +1492,7 @@ impl<T> Driver<T> {
         Ok(())
     }
 
-    fn on_window_update(&mut self, id: StreamId, increment: u32) -> FrameResult {
+    fn on_window_update(&mut self, id: StreamId, increment: u32, now: Instant) -> FrameResult {
         if id.is_zero() {
             flow::checked(id, self.conn_send.grant(increment)).map_err(|e| fault(e, id))?;
             for sid in std::mem::take(&mut self.conn_blocked) {
@@ -1483,13 +1501,12 @@ impl<T> Driver<T> {
             return Ok(());
         }
         let Some(s) = self.streams.get_mut(&id) else {
-            return match self.ids.classify(id) {
-                Unknown::Closed => Ok(()),
-                _ => Err(Fault::Connection(ErrorCode::PROTOCOL_ERROR)),
-            };
+            return self.unknown_stream(id, now);
         };
         flow::checked(id, s.send_window.grant(increment)).map_err(|e| fault(e, id))?;
-        s.stalled_since = None;
+        if self.conn_send.available() > 0 {
+            s.stalled_since = None;
+        }
         self.mark_ready(id);
         Ok(())
     }
@@ -1576,13 +1593,6 @@ impl<T> Driver<T> {
             self.local_open -= 1;
         } else {
             self.peer_open -= 1;
-            if error.is_none()
-                && s.accepted
-                    .as_ref()
-                    .is_some_and(|a| a.load(Ordering::Relaxed))
-            {
-                self.reset_share.record(false);
-            }
         }
         if s.send_compressed {
             self.send_compressed -= 1;
@@ -2109,9 +2119,11 @@ impl<T> Driver<T> {
             let credit =
                 (s.send_window.available() as usize).min(self.conn_send.available() as usize);
             if credit == 0 {
-                if s.send_window.available() == 0 {
-                    s.stalled_since.get_or_insert(now);
-                } else {
+                // No credit at either level starts the stall clock: a peer
+                // that withholds connection credit is as stuck as one that
+                // withholds stream credit (W-FLOW-07).
+                s.stalled_since.get_or_insert(now);
+                if s.send_window.available() > 0 {
                     self.conn_blocked.push(id);
                 }
                 return;
@@ -2153,7 +2165,9 @@ impl<T> Driver<T> {
             s.last_activity = now;
             // Still holding data with no stream credit left: the stall clock
             // starts now (DESIGN.md section 8, "Credit stall").
-            if s.send_buffered > 0 && s.send_window.available() == 0 {
+            if s.send_buffered > 0
+                && (s.send_window.available() == 0 || self.conn_send.available() == 0)
+            {
                 s.stalled_since.get_or_insert(now);
             } else {
                 s.stalled_since = None;
