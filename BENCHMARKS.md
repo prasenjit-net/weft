@@ -3,17 +3,17 @@
 The performance baseline for 0.1.0, recorded on 30 November 2026. Later changes are compared against it:
 
 ```sh
-cargo bench -p weft-proto -- --baseline v0.1.0
-cargo bench -p weft-core -- --baseline v0.1.0
+cargo bench -p weftmux-proto -- --baseline v0.1.0
+cargo bench -p weftmux-core -- --baseline v0.1.0
 ```
 
 Criterion keeps baselines under `target/criterion`, which is not committed. To recreate this one on another machine, check out the 0.1.0 commit and run the same commands with `--save-baseline v0.1.0`.
 
-**Machine.** Apple M4 (10 cores), macOS, rustc 1.100.0, release profile. The weft-core benchmarks run on a two-worker tokio runtime. The machine was otherwise idle apart from background processes (load average about 4). Numbers are medians from criterion; treat differences under about 5% as noise.
+**Machine.** Apple M4 (10 cores), macOS, rustc 1.100.0, release profile. The weftmux-core benchmarks run on a two-worker tokio runtime. The machine was otherwise idle apart from background processes (load average about 4). Numbers are medians from criterion; treat differences under about 5% as noise.
 
-**What the transport is.** The weft-core benchmarks run both peers in one process over a tokio `duplex` pipe. They measure the protocol stack (framing, HPACK, flow control, zstd, scheduling, and the tasks between them), not a network. On a real network, window size divided by round-trip time bounds each stream (DESIGN.md section 8).
+**What the transport is.** The weftmux-core benchmarks run both peers in one process over a tokio `duplex` pipe. They measure the protocol stack (framing, HPACK, flow control, zstd, scheduling, and the tasks between them), not a network. On a real network, window size divided by round-trip time bounds each stream (DESIGN.md section 8).
 
-## Codecs (`weft-proto`, `benches/codec.rs`)
+## Codecs (`weftmux-proto`, `benches/codec.rs`)
 
 | Benchmark | Result |
 | --- | --- |
@@ -40,7 +40,7 @@ Criterion keeps baselines under `target/criterion`, which is not committed. To r
   - From the second exchange on, blocks encode to 26–30% of their text size.
 - **zstd on 1 MiB of JSON lines.** 5.8% of the original size at level 3, and 5.6% at level 1.
 
-## Connections (`weft-core`, `benches/connection.rs`)
+## Connections (`weftmux-core`, `benches/connection.rs`)
 
 | Benchmark | Result |
 | --- | --- |

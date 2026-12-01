@@ -1,12 +1,12 @@
 # Changelog
 
-All notable changes to the Weft crates. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates follow [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may break the API.
+All notable changes to the weftmux crates. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates follow [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may break the API.
 
 ## [0.1.0] - unreleased
 
-The first release of `weft-proto`, `weft-core`, and `weft-hyper`, implementing `WEFT/1` as specified in DESIGN.md v0.4.3 and `spec/WEFT-1.md`. Publishing waits for the crate names to be settled (DESIGN.md, open question 6). `weft-cluster` is not part of this release.
+The first release of `weftmux-proto`, `weftmux-core`, and `weftmux-hyper`, implementing `WEFT/1` as specified in DESIGN.md v0.4.3 and `spec/WEFT-1.md`. The crates were renamed from `weft-*` to `weftmux-*` before publishing, because `weft-core` and `weft` are other projects' crates; the protocol keeps the name `WEFT/1`. `weftmux-cluster` is not part of this release.
 
-### weft-proto
+### weftmux-proto
 
 - Frame codec for all ten frame types, with an incremental decoder that never panics on input.
 - SETTINGS, error codes, and the HELLO and PLACEMENT admission payloads.
@@ -15,7 +15,7 @@ The first release of `weft-proto`, `weft-core`, and `weft-hyper`, implementing `
 - zstd body codec: one frame per message half, any DATA slicing, lazy decoding in bounded chunks, window, dictionary, trailing-byte, truncation, and ratio checks; and the policy that decides when to compress.
 - Stream ID rules and half grammars, flow-control windows on wire bytes with refunds and credit reclaim, and the abuse counters (reset rate, accepted-reset share counted per opened stream, junk-frame budget).
 
-### weft-core
+### weftmux-core
 
 - `handshake` over any `AsyncRead + AsyncWrite`, returning a `Handle`, `Incoming`, and the `Connection` future.
 - Requests in both directions, streamed bodies with flow control, optional zstd compression per message, trailers, informational responses (`ext::OnInformational`), and early responses.
@@ -28,13 +28,13 @@ The first release of `weft-proto`, `weft-core`, and `weft-hyper`, implementing `
 
 - Cluster admission inside the handshake (`admission::connect`, `admission::accept`), and the handle methods the cluster layer needs: `graceful_shutdown_with`, `close`, `peer_goaway_code`, `in_flight`, `is_draining`, `send_placement`, and `placements`.
 
-### weft-hyper
+### weftmux-hyper
 
 - `Forwarder`: a hyper and tower service that forwards browser requests over Weft, retries refused requests on another connection with the body replayed, maps failures to HTTP statuses, and joins Upgrade and CONNECT requests to tunnels.
 - `UpstreamProxy` and `serve`: answer requests arriving over Weft from an HTTP/1.1 upstream or any tower service.
 - Examples: `reverse_server`, `tunnel_client`, and `demo_upstream`.
 
-### weft-cluster (not released with 0.1.0)
+### weftmux-cluster (not released with 0.1.0)
 
 - `Node`: admission through an `Admit` hook, with join tokens, revocation, duplicate-ID displacement, admission rate limiting, and memory-based refusal; deterministic placement with landing-connection release; peer links; forwarding with replay, deadlines, and power-of-two-choices load balancing; tunnels relayed hop by hop; metrics.
 - `ClientPool`: bootstrap, parallel dials, the view-agreement rule, make-before-break, backoff with full jitter, and a merged `incoming()`.

@@ -3,10 +3,12 @@
 
 use bytes::BytesMut;
 use libfuzzer_sys::fuzz_target;
-use weft_proto::FrameDecoder;
+use weftmux_proto::FrameDecoder;
 
 fuzz_target!(|data: &[u8]| {
-    let Some((&split, rest)) = data.split_first() else { return };
+    let Some((&split, rest)) = data.split_first() else {
+        return;
+    };
     let cut = usize::from(split).min(rest.len());
     let mut dec = FrameDecoder::new(16_384);
     let mut buf = BytesMut::new();

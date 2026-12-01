@@ -52,33 +52,33 @@ jobs:
           toolchain: ${{ matrix.rust }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features
-      - name: weft-proto without zstd
-        run: cargo test -p weft-proto --no-default-features
+      - name: weftmux-proto without zstd
+        run: cargo test -p weftmux-proto --no-default-features
       - name: More property-test cases
         if: matrix.rust == 'stable'
-        run: cargo test -p weft-proto --release
+        run: cargo test -p weftmux-proto --release
         env:
           PROPTEST_CASES: "2000"
       - name: More hostile-I/O seeds
         if: matrix.rust == 'stable'
-        run: cargo test -p weft-core --test chaos --release
+        run: cargo test -p weftmux-core --test chaos --release
         env:
           WEFT_CHAOS_SEEDS: "200"
-      - name: weft-core without zstd
-        run: cargo test -p weft-core --no-default-features
-      - name: weft-cluster without gossip
-        run: cargo test -p weft-cluster --no-default-features
+      - name: weftmux-core without zstd
+        run: cargo test -p weftmux-core --no-default-features
+      - name: weftmux-cluster without gossip
+        run: cargo test -p weftmux-cluster --no-default-features
 
   layering:
-    name: weft-proto stays runtime-free
+    name: weftmux-proto stays runtime-free
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - name: No tokio or I/O runtime in weft-proto
+      - name: No tokio or I/O runtime in weftmux-proto
         run: |
-          if cargo tree -p weft-proto -e normal --prefix none | grep -E '^(tokio|async-std|smol|mio) '; then
-            echo "weft-proto must not depend on an async runtime (DESIGN.md section 2)"
+          if cargo tree -p weftmux-proto -e normal --prefix none | grep -E '^(tokio|async-std|smol|mio) '; then
+            echo "weftmux-proto must not depend on an async runtime (DESIGN.md section 2)"
             exit 1
           fi
 

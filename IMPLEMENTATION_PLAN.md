@@ -1,4 +1,4 @@
-# Weft implementation plan
+# weftmux implementation plan
 
 Nov 30, 2026 · tracks [DESIGN.md](DESIGN.md) draft v0.4
 
@@ -8,11 +8,11 @@ The phases group the design's milestones (DESIGN.md section 13) into larger step
 
 | Phase | Name | Design milestones | Crates touched | Pull request base |
 | --- | --- | --- | --- | --- |
-| 1 | Foundations and wire codecs | M0, M1, M2, M3 | `weft-proto` (codec half), workspace, CI, `spec/` | `main` |
-| 2 | Connection engine | M4, M5 | `weft-proto` (state half), `weft-core` | Phase 1 |
-| 3 | Full HTTP surface, tunnels, and adapters | M6, M7, M8 | `weft-core`, `weft-hyper`, examples | Phase 2 |
+| 1 | Foundations and wire codecs | M0, M1, M2, M3 | `weftmux-proto` (codec half), workspace, CI, `spec/` | `main` |
+| 2 | Connection engine | M4, M5 | `weftmux-proto` (state half), `weftmux-core` | Phase 1 |
+| 3 | Full HTTP surface, tunnels, and adapters | M6, M7, M8 | `weftmux-core`, `weftmux-hyper`, examples | Phase 2 |
 | 4 | Hardening and core 0.1.0 | M9 | all core crates, `fuzz/`, `benches/` | Phase 3 |
-| 5 | Cluster | M10 | `weft-cluster`, examples | Phase 4 |
+| 5 | Cluster | M10 | `weftmux-cluster`, examples | Phase 4 |
 
 ```text
 main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-http-tunnels-adapters ── phase/4-hardening ── phase/5-cluster
@@ -33,11 +33,11 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 
 ## Cross-cutting conventions
 
-- **Rust.** Edition 2024; minimum supported Rust version 1.88 (needed for `let` chains), checked in CI. `#![forbid(unsafe_code)]` in `weft-proto` and `weft-core`. In `weft-proto`, clippy denies `unwrap_used`, `expect_used`, `indexing_slicing`, and `panic` outside tests, because all its input is untrusted.
-- **Layering.** `weft-proto` never depends on tokio and never performs I/O. CI checks this with `cargo tree -p weft-proto` against a deny list.
+- **Rust.** Edition 2024; minimum supported Rust version 1.88 (needed for `let` chains), checked in CI. `#![forbid(unsafe_code)]` in `weftmux-proto` and `weftmux-core`. In `weftmux-proto`, clippy denies `unwrap_used`, `expect_used`, `indexing_slicing`, and `panic` outside tests, because all its input is untrusted.
+- **Layering.** `weftmux-proto` never depends on tokio and never performs I/O. CI checks this with `cargo tree -p weftmux-proto` against a deny list.
 - **Rule IDs.** `spec/WEFT-1.md` holds the normative rules with IDs such as `W-FRAME-03`. Tests name the rule they check, for example `#[test] fn w_frame_03_ping_length()`, so a failing test points at the rule.
 - **Test vectors.** Vectors live in `spec/vectors/*.txt`: `[id]` starts a vector, followed by `key value` lines (`hex` lines hold bytes) and `#` comments. Tests load them, so vectors are shared by every test and by other implementations.
-- **Errors.** `weft-proto` returns typed errors carrying the `ErrorCode` and whether the error is connection-level or stream-level. It never panics on input.
+- **Errors.** `weftmux-proto` returns typed errors carrying the `ErrorCode` and whether the error is connection-level or stream-level. It never panics on input.
 - **Dependencies.** Added only when the design names them or a phase's plan justifies them. `cargo deny` checks licenses and advisories from Phase 1 on.
 
 ## Phase 1: Foundations and wire codecs
@@ -47,9 +47,9 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 **Scope**
 
 1. **Workspace and tooling (M0)**
-   - Cargo workspace with `crates/weft-proto`, and placeholder `weft-core`, `weft-hyper`, and `weft-cluster` crates so names and layout are fixed early.
+   - Cargo workspace with `crates/weftmux-proto`, and placeholder `weftmux-core`, `weftmux-hyper`, and `weftmux-cluster` crates so names and layout are fixed early.
    - `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, workspace lints, `deny.toml`, `.gitignore`, README, and the license files (MIT OR Apache-2.0, pending open question 6).
-   - GitHub Actions: format, clippy, tests on stable and on the minimum supported version, `cargo deny`, and the `weft-proto` no-tokio check.
+   - GitHub Actions: format, clippy, tests on stable and on the minimum supported version, `cargo deny`, and the `weftmux-proto` no-tokio check.
    - `spec/WEFT-1.md` with numbered rules for the wire format, settings, head mapping, and compression (DESIGN.md sections 3, 4, 6, 7). Later phases add the rules they implement.
    - `spec/vectors/` with the section 4 vectors, plus RFC 7541 appendix C vectors.
 2. **Frame codec (M1)**: `frame.rs`, `settings.rs`, `error.rs`, `admission.rs`
@@ -98,7 +98,7 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 - Every section 4 vector passes in both directions. Every RFC 7541 appendix C vector decodes exactly, and encodes byte for byte except seven where Weft's HPACK policy deliberately differs from the RFC's choices: the four single-representation examples in C.2, plus C.5.3, C.6.2, and C.6.3 (rule W-HPACK-00).
 - Property tests pass at 10,000 cases per property.
 - Each fuzz target runs 10 minutes without a finding.
-- `weft-proto` has no tokio dependency, no `unsafe`, and no `unwrap` in decode paths.
+- `weftmux-proto` has no tokio dependency, no `unsafe`, and no `unwrap` in decode paths.
 - CI is green.
 
 **Risks.** HPACK and Huffman are the most error-prone pieces; the RFC vectors and the fuzz targets are the guard. The zstd crate's streaming API must expose window-log limits and frame-end detection; if it falls short, `zstd-safe` is used directly.
@@ -109,14 +109,14 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 
 **Scope**
 
-1. **Pure state machine (M4)**, in `weft-proto`: `stream_state.rs`, `flow.rs`, `limits.rs`, `abuse.rs`
+1. **Pure state machine (M4)**, in `weftmux-proto`: `stream_state.rs`, `flow.rs`, `limits.rs`, `abuse.rs`
    - Half grammars and stream states, including frames that cross on the wire. Covers closed and skipped streams, the early-response rule (stop stream credit, then RST\_STREAM `NO_ERROR`), and `STREAM_CLOSED` only for real peer bugs.
    - Stream ID rules: parity, strictly increasing, assigned at write time, and retirement at 2^31 − 1 − 2^24.
    - Flow control on wire bytes: stream and connection windows, immediate refunds for discarded DATA, coalesced WINDOW\_UPDATE at half a window, overflow and zero-increment errors.
    - Credit reclaim policy (a quarter of the window, `reclaim_after`) and credit-stall detection, as pure decisions driven by a clock passed in.
    - Abuse counters: unaccepted resets per 10 s, the accepted-reset share over the last 1,000 streams, the junk-frame budget, and the control-reply queue.
    - `MAX_COMPRESSED_STREAMS` accounting in both directions.
-2. **Driver (M5)**, in `weft-core`: `config.rs`, `conn.rs`, `driver.rs`, `handle.rs`, `incoming.rs`, `pump.rs`, `body.rs`, `shutdown.rs`, `error.rs`
+2. **Driver (M5)**, in `weftmux-core`: `config.rs`, `conn.rs`, `driver.rs`, `handle.rs`, `incoming.rs`, `pump.rs`, `body.rs`, `shutdown.rs`, `error.rs`
    - `handshake()`: preface, SETTINGS, wait for the peer's SETTINGS, the initial connection WINDOW\_UPDATE, and `handshake_timeout`.
    - Reader and writer tasks:
      - The writer encodes HPACK and assigns stream IDs at write time.
@@ -175,7 +175,7 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
    - The `Tunnel` type (`AsyncRead + AsyncWrite`) with half-close through `poll_shutdown` and reset on drop.
    - Upgrade (`:protocol`) and CONNECT heads, with `FEATURES.TUNNEL` negotiation and `Error::Unsupported` otherwise.
    - DATA before acceptance is a stream error.
-3. **Adapters and examples (M8)**, in `weft-hyper`
+3. **Adapters and examples (M8)**, in `weftmux-hyper`
    - `Forwarder`, a `tower::Service` and `hyper::service::Service` over one or more `Handle`s, with the retry loop from DESIGN.md section 9 (`SendError`, `ReplayBody`, at most two attempts). A newtype, because the orphan rule forbids implementing `tower::Service` for `Handle` here.
    - A helper that serves `Incoming` with any `tower::Service`.
    - Tunnel proxying on both sides (in `Forwarder` and `UpstreamProxy`), which rebuilds `Upgrade` and `Connection` headers.
@@ -226,13 +226,13 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 - The security tests pass, and measured memory stays within budget.
 - Benchmarks are recorded.
 
-**As built.** Hardening changed the driver in six places, all recorded in DESIGN.md v0.4.3: closed-stream RST\_STREAM and WINDOW\_UPDATE and unsolicited PING acknowledgements now count as junk; provoked RST\_STREAM replies share the control-reply cap; withheld connection credit starts the credit-stall clock; the accepted-reset share counts streams when they open; delivered DATA is copied out of the read buffer; and Huffman-decoded strings drop their spare capacity. Measuring memory replaced the 58 MiB estimate with about 80 MiB per connection, mostly because zstd contexts are larger than estimated. zstd allocates through the C allocator, so its contexts are measured by asking zstd (`ZSTD_sizeof_*`) rather than by the heap counter the other memory tests use. `weft-core` and `weft` are taken on crates.io, so publishing waits for a naming decision; `cargo-semver-checks` runs in CI but skips until the first release gives it a baseline. The release fuzzing ran 25.4 CPU-hours with no findings (each codec target 3.2 hours on one worker, the connection target 3.2 hours on four workers against the final driver), and its minimized corpus is committed. The benchmark baseline is in BENCHMARKS.md.
+**As built.** Hardening changed the driver in six places, all recorded in DESIGN.md v0.4.3: closed-stream RST\_STREAM and WINDOW\_UPDATE and unsolicited PING acknowledgements now count as junk; provoked RST\_STREAM replies share the control-reply cap; withheld connection credit starts the credit-stall clock; the accepted-reset share counts streams when they open; delivered DATA is copied out of the read buffer; and Huffman-decoded strings drop their spare capacity. Measuring memory replaced the 58 MiB estimate with about 80 MiB per connection, mostly because zstd contexts are larger than estimated. zstd allocates through the C allocator, so its contexts are measured by asking zstd (`ZSTD_sizeof_*`) rather than by the heap counter the other memory tests use. `weft-core` and `weft` are taken on crates.io, so publishing waits for a naming decision (since settled: the crates are `weftmux-*`); `cargo-semver-checks` runs in CI but skips until the first release gives it a baseline. The release fuzzing ran 25.4 CPU-hours with no findings (each codec target 3.2 hours on one worker, the connection target 3.2 hours on four workers against the final driver), and its minimized corpus is committed. The benchmark baseline is in BENCHMARKS.md.
 
 ## Phase 5: Cluster
 
 **Goal.** Several nodes form a cluster, clients keep connections to several nodes, and requests reach a client from any node. Covers DESIGN.md section 11 as of v0.4.
 
-**Scope**, in `weft-cluster`: `admit.rs`, `placement.rs`, `token.rs`, `directory.rs`, `peer.rs`, `forward.rs`, `pool.rs`, `node.rs`, `revoke.rs`
+**Scope**, in `weftmux-cluster`: `admit.rs`, `placement.rs`, `token.rs`, `directory.rs`, `peer.rs`, `forward.rs`, `pool.rs`, `node.rs`, `revoke.rs`
 
 - **Admission.** HELLO and PLACEMENT exchange in the driver:
   - negotiated through `FEATURES.ADMISSION`;
@@ -299,7 +299,7 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 
 **As built.**
 
-- **Core changes.** Admission lives in `weft-core` (`admission::connect` and `admission::accept`), with handle methods for the cluster: `graceful_shutdown_with`, `close`, `peer_goaway_code`, `in_flight`, `is_draining`, `send_placement`, and `placements`.
+- **Core changes.** Admission lives in `weftmux-core` (`admission::connect` and `admission::accept`), with handle methods for the cluster: `graceful_shutdown_with`, `close`, `peer_goaway_code`, `in_flight`, `is_draining`, `send_placement`, and `placements`.
 - **Membership.** Gossip is `chitchat` (DESIGN.md D33). In place of the planned static, file-based membership, `MemoryNetwork` simulates gossip in process: rounds, failure timeouts, one-way cuts, and partitions. It covered the same need, letting every other test run without gossip, and it can also make views diverge. One test runs real `chitchat` over its in-memory transport.
 - **Harness.** Nodes, clients, and the load balancer talk over an in-memory fabric whose partitions stall connections, as TCP does. All tests run under paused time, so a 30-second dwell costs nothing.
 - **Design changes.** Implementing and testing changed the design in ten places, recorded in DESIGN.md v0.4.4 and decisions D33 and D34. The main ones:
@@ -325,7 +325,7 @@ The design leaves some questions open (DESIGN.md section 14). Until they are ans
 | --- | --- | --- |
 | 1. Client-to-server requests | Kept (symmetric roles) | Phase 2 could hide the client half of `Handle` |
 | 3. Streams and throughput per connection | Design defaults (1,000 streams, 512 KiB and 16 MiB windows) | Config defaults only |
-| 6. License and crate names | MIT OR Apache-2.0; names checked in Phase 4 | License files and manifests |
+| 6. License and crate names | MIT OR Apache-2.0; names settled after Phase 5 as `weftmux-*` | License files |
 | 10. `request_timeout` | 60 s | Phase 5 default only |
 | 11. Shared client IDs | Displace by default | Phase 5 default only |
 | 12. Replay limit | 64 KiB | Phase 3 and 5 defaults only |

@@ -1222,7 +1222,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
-name = "weft-cluster"
+name = "weftmux-cluster"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -1238,12 +1238,12 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "weft-core",
- "weft-proto",
+ "weftmux-core",
+ "weftmux-proto",
 ]
 
 [[package]]
-name = "weft-core"
+name = "weftmux-core"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -1258,11 +1258,11 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "weft-proto",
+ "weftmux-proto",
 ]
 
 [[package]]
-name = "weft-hyper"
+name = "weftmux-hyper"
 version = "0.1.0"
 dependencies = [
  "base64",
@@ -1277,11 +1277,11 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
- "weft-core",
+ "weftmux-core",
 ]
 
 [[package]]
-name = "weft-proto"
+name = "weftmux-proto"
 version = "0.1.0"
 dependencies = [
  "bytes",

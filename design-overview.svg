@@ -87,22 +87,22 @@
   <!-- Nodes -->
   <rect x="120" y="330" width="220" height="80" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
   <text x="230" y="356" class="c b" style="font-size:15px">Node A</text>
-  <text x="230" y="376" class="c s">weft-cluster + weft-core</text>
+  <text x="230" y="376" class="c s">weftmux-cluster + weftmux-core</text>
   <text x="230" y="394" class="c s">client port · peer port</text>
 
   <rect x="420" y="330" width="220" height="80" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
   <text x="530" y="356" class="c b" style="font-size:15px">Node B</text>
-  <text x="530" y="376" class="c s">weft-cluster + weft-core</text>
+  <text x="530" y="376" class="c s">weftmux-cluster + weftmux-core</text>
   <text x="530" y="394" class="c s">client port · peer port</text>
 
   <rect x="770" y="330" width="220" height="80" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
   <text x="880" y="356" class="c b" style="font-size:15px">Node C</text>
-  <text x="880" y="376" class="c s">weft-cluster + weft-core</text>
+  <text x="880" y="376" class="c s">weftmux-cluster + weftmux-core</text>
   <text x="880" y="394" class="c s">client port · peer port</text>
 
   <rect x="1190" y="330" width="220" height="80" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
   <text x="1300" y="356" class="c b" style="font-size:15px">Node D</text>
-  <text x="1300" y="376" class="c s">weft-cluster + weft-core</text>
+  <text x="1300" y="376" class="c s">weftmux-cluster + weftmux-core</text>
   <text x="1300" y="394" class="c s">client port · peer port</text>
 
   <!-- Peer links (neighbours) -->
@@ -168,11 +168,11 @@
 
   <g transform="translate(0,10)">
   <rect x="64" y="828" width="456" height="30" rx="8" fill="#ffffff" stroke="#64748b" stroke-dasharray="5 4"/>
-  <text x="80" y="848" class="s"><tspan class="b" style="fill:#0f172a">weft-hyper</tspan> (optional): tower::Service, tunnel proxy helpers</text>
+  <text x="80" y="848" class="s"><tspan class="b" style="fill:#0f172a">weftmux-hyper</tspan> (optional): tower::Service, tunnel proxy helpers</text>
   <line x1="292" y1="858" x2="292" y2="872" stroke="#64748b" stroke-width="1.5" marker-end="url(#aGray)"/>
 
   <rect x="64" y="874" width="456" height="192" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
-  <text x="80" y="894" class="b" style="font-size:13px">weft-core (tokio)</text>
+  <text x="80" y="894" class="b" style="font-size:13px">weftmux-core (tokio)</text>
   <text x="504" y="894" class="s" style="text-anchor:end">Handle · Incoming · Responder · Tunnel</text>
   <rect x="80" y="904" width="424" height="42" rx="6" fill="#ffffff" stroke="#93c5fd"/>
   <text x="92" y="921" class="b">Body pumps: one task per outgoing body</text>
@@ -186,7 +186,7 @@
   <line x1="292" y1="1066" x2="292" y2="1080" stroke="#64748b" stroke-width="1.5" marker-end="url(#aGray)"/>
 
   <rect x="64" y="1082" width="456" height="48" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
-  <text x="80" y="1101" class="b">weft-proto: sans-IO, no tokio, fuzzed</text>
+  <text x="80" y="1101" class="b">weftmux-proto: sans-IO, no tokio, fuzzed</text>
   <text x="80" y="1119" class="s">frames · HPACK · head validation · body codec · stream states · windows</text>
   <line x1="292" y1="1130" x2="292" y2="1144" stroke="#64748b" stroke-width="1.5" marker-end="url(#aGray)"/>
 
@@ -196,7 +196,7 @@
   </g>
 
   <rect x="540" y="768" width="226" height="432" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-dasharray="6 4" stroke-width="1.5"/>
-  <text x="556" y="790" class="b" style="font-size:13px">weft-cluster (optional)</text>
+  <text x="556" y="790" class="b" style="font-size:13px">weftmux-cluster (optional)</text>
   <g class="s">
     <text x="556" y="818" class="s">• Admission: HELLO → PLACEMENT</text>
     <text x="556" y="837" class="s">• Placement: rendezvous hashing,</text>
@@ -207,7 +207,7 @@
     <text x="556" y="932" class="s">• Join tokens: HMAC, any node</text>
     <text x="556" y="951" class="s">• Revocation through gossip</text>
     <text x="556" y="970" class="s">• Directory: gossip</text>
-    <text x="567" y="989" class="s">(chitchat or foca)</text>
+    <text x="567" y="989" class="s">(chitchat)</text>
     <text x="556" y="1008" class="s">• Peer links: Weft, mTLS,</text>
     <text x="567" y="1027" class="s">full mesh, ≤ 4 per pair</text>
     <text x="556" y="1046" class="s">• Forwarding: weft-hop header,</text>
@@ -218,7 +218,7 @@
     <text x="556" y="1141" class="s">• Bootstrap fallback when</text>
     <text x="567" y="1160" class="s">every connection is lost</text>
   </g>
-  <text x="556" y="1184" class="s" style="font-style:italic">built on weft-core</text>
+  <text x="556" y="1184" class="s" style="font-style:italic">built on weftmux-core</text>
 
   <!-- ============================================================ -->
   <!-- Panel 3: connection setup, admission, shutdown                 -->

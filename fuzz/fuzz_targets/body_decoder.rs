@@ -3,13 +3,17 @@
 
 use bytes::Bytes;
 use libfuzzer_sys::fuzz_target;
-use weft_proto::body::{BodyDecoder, DecodeLimits};
+use weftmux_proto::body::{BodyDecoder, DecodeLimits};
 
 fuzz_target!(|data: &[u8]| {
-    let Some((&step, rest)) = data.split_first() else { return };
+    let Some((&step, rest)) = data.split_first() else {
+        return;
+    };
     let step = usize::from(step).max(1);
     let limits = DecodeLimits::default();
-    let Ok(mut dec) = BodyDecoder::new(limits) else { return };
+    let Ok(mut dec) = BodyDecoder::new(limits) else {
+        return;
+    };
     let mut decoded = 0u64;
     for piece in rest.chunks(step) {
         if dec.push(Bytes::copy_from_slice(piece)).is_err() {

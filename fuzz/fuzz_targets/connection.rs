@@ -26,8 +26,8 @@ use bytes::{Bytes, BytesMut};
 use http_body_util::{BodyExt, Full};
 use libfuzzer_sys::fuzz_target;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use weft_core::{Config, Role, TunnelOutcome, handshake};
-use weft_proto::{Frame, Settings};
+use weftmux_core::{Config, Role, TunnelOutcome, handshake};
+use weftmux_proto::{Frame, Settings};
 
 struct FuzzIo {
     input: Bytes,
@@ -43,7 +43,11 @@ impl AsyncRead for FuzzIo {
     ) -> Poll<io::Result<()>> {
         if self.input.is_empty() {
             // Silent forever: only timers can end the connection now.
-            return if self.hang_at_end { Poll::Pending } else { Poll::Ready(Ok(())) };
+            return if self.hang_at_end {
+                Poll::Pending
+            } else {
+                Poll::Ready(Ok(()))
+            };
         }
         let n = self.step.min(self.input.len()).min(buf.remaining());
         let piece = self.input.split_to(n);
@@ -65,11 +69,13 @@ impl AsyncWrite for FuzzIo {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Some((&flags, rest)) = data.split_first() else { return };
+    let Some((&flags, rest)) = data.split_first() else {
+        return;
+    };
     let server = flags & 1 != 0;
     let mut input = BytesMut::new();
     if flags & 2 != 0 {
-        input.extend_from_slice(&weft_proto::frame::PREFACE);
+        input.extend_from_slice(&weftmux_proto::frame::PREFACE);
         Frame::Settings(Settings::default())
             .encode(&mut input)
             .expect("default settings encode");
@@ -111,7 +117,11 @@ fuzz_target!(|data: &[u8]| {
                             return;
                         }
                         let (_, body) = inbound.request.into_parts();
-                        let got = body.collect().await.map(|c| c.to_bytes()).unwrap_or_default();
+                        let got = body
+                            .collect()
+                            .await
+                            .map(|c| c.to_bytes())
+                            .unwrap_or_default();
                         let res = http::Response::builder()
                             .header("content-type", "text/plain")
                             .body(Full::new(Bytes::from(got.repeat(2))))

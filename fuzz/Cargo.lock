@@ -289,7 +289,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
-name = "weft-core"
+name = "weftmux-core"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -300,11 +300,11 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "weft-proto",
+ "weftmux-proto",
 ]
 
 [[package]]
-name = "weft-fuzz"
+name = "weftmux-fuzz"
 version = "0.0.0"
 dependencies = [
  "bytes",
@@ -312,12 +312,12 @@ dependencies = [
  "http-body-util",
  "libfuzzer-sys",
  "tokio",
- "weft-core",
- "weft-proto",
+ "weftmux-core",
+ "weftmux-proto",
 ]
 
 [[package]]
-name = "weft-proto"
+name = "weftmux-proto"
 version = "0.1.0"
 dependencies = [
  "bytes",

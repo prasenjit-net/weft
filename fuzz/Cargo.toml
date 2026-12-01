@@ -1,5 +1,5 @@
 [package]
-name = "weft-fuzz"
+name = "weftmux-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -11,8 +11,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 bytes = "1"
 http = "1"
-weft-proto = { path = "../crates/weft-proto" }
-weft-core = { path = "../crates/weft-core" }
+weftmux-proto = { path = "../crates/weftmux-proto" }
+weftmux-core = { path = "../crates/weftmux-core" }
 http-body-util = "0.1"
 tokio = { version = "1", features = ["rt", "time", "io-util", "macros", "test-util"] }
 

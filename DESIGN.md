@@ -2,7 +2,7 @@
 
 Nov 28, 2026 · @PP
 
-Weft carries HTTP messages over one persistent, multiplexed, compressed TCP connection, so a reverse proxy can hand requests to a client that dialed out to it. This is draft v0.4 of the protocol (`WEFT/1`) and its Rust library. v0.2 revised v0.1 after a design review, v0.3 added clustering across several server instances (section 11), and v0.4 closes gaps found in a second review: retries with request bodies, request deadlines, placement while cluster membership is changing, peer-link capacity, a node-wide memory budget, load balancing, revocation, and duplicate client IDs. Section 15 lists what changed in each draft and why.
+Weft carries HTTP messages over one persistent, multiplexed, compressed TCP connection, so a reverse proxy can hand requests to a client that dialed out to it. This is draft v0.4 of the protocol (`WEFT/1`) and its Rust library. v0.2 revised v0.1 after a design review, v0.3 added clustering across several server instances (section 11), and v0.4 closes gaps found in a second review: retries with request bodies, request deadlines, placement while cluster membership is changing, peer-link capacity, a node-wide memory budget, load balancing, revocation, and duplicate client IDs. Section 15 lists what changed in each draft and why. The Rust crates are named `weftmux-*`; the protocol is `WEFT/1`, and this document calls it Weft.
 
 [![Weft design overview: cluster topology and request path, library layers, connection setup, frames, and flow control](design-overview.svg)](design-overview.svg)
 
@@ -27,7 +27,7 @@ Weft lets a public-facing proxy forward HTTP requests to a client that connected
 
 - Parsing or writing HTTP/1.1 text on the wire. Edge code (for example hyper) does that and hands Weft `http::Request` and `http::Response` values.
 - TLS, authentication, and authorization. The caller owns these; the cluster layer calls a caller-supplied hook to admit clients.
-- Routing, reconnect logic, retries, and load balancing inside `weft-core`. The core reports when a connection is retiring and which failures are safe to retry. The optional `weft-cluster` crate builds client pools, placement, and forwarding on top of it (section 11); without that crate, the caller does this.
+- Routing, reconnect logic, retries, and load balancing inside `weftmux-core`. The core reports when a connection is retiring and which failures are safe to retry. The optional `weftmux-cluster` crate builds client pools, placement, and forwarding on top of it (section 11); without that crate, the caller does this.
 - Server push, stream priorities, datagrams, and HTTP/3 semantics.
 - Wire compatibility with HTTP/2. Weft borrows ideas from h2 but is a different protocol.
 
@@ -64,13 +64,13 @@ The library has three layers, plus an optional cluster layer (section 11). The l
                         v
                    Handle::send_request / open_tunnel
  +----------------------+-----------------------------------+
- | weft-core   driver task, stream table, flow control,      |
+ | weftmux-core   driver task, stream table, flow control,      |
  |             scheduler, keepalive, body pumps              |
- | weft-proto  frame codec, HPACK, body codec, state types   |
+ | weftmux-proto  frame codec, HPACK, body codec, state types   |
  +----------------------+-----------------------------------+
                         |  one TCP/TLS connection, dialed by the client
  +----------------------+-----------------------------------+
- | weft-core + weft-proto  (same crates, Role::Client)       |
+ | weftmux-core + weftmux-proto  (same crates, Role::Client)       |
  +----------------------+-----------------------------------+
                         v
                    Incoming -> (Request, Responder)
@@ -80,10 +80,10 @@ The library has three layers, plus an optional cluster layer (section 11). The l
 
 | Layer | Crate | Responsibility | Async? |
 | --- | --- | --- | --- |
-| L1 codec | `weft-proto` | Frame encode/decode, SETTINGS, error codes, HPACK head codec, header validation, body compressor and decompressor, stream state machine, window accounting, abuse counters | No |
-| L2 mux | `weft-core` | Handshake, driver task, stream table, scheduler, body pumps, keepalive, shutdown, public `Handle`/`Incoming` API, body and tunnel types | Yes (tokio) |
-| L3 adapters | `weft-hyper` | Optional: `tower::Service` for `Handle`, a helper to serve `Incoming` with a `Service`, tunnel proxy helpers, runnable examples | Yes |
-| L4 cluster | `weft-cluster` | Optional: admission, placement, client pools, join tokens, gossip directory, peer links, forwarding between nodes | Yes |
+| L1 codec | `weftmux-proto` | Frame encode/decode, SETTINGS, error codes, HPACK head codec, header validation, body compressor and decompressor, stream state machine, window accounting, abuse counters | No |
+| L2 mux | `weftmux-core` | Handshake, driver task, stream table, scheduler, body pumps, keepalive, shutdown, public `Handle`/`Incoming` API, body and tunnel types | Yes (tokio) |
+| L3 adapters | `weftmux-hyper` | Optional: `tower::Service` for `Handle`, a helper to serve `Incoming` with a `Service`, tunnel proxy helpers, runnable examples | Yes |
+| L4 cluster | `weftmux-cluster` | Optional: admission, placement, client pools, join tokens, gossip directory, peer links, forwarding between nodes | Yes |
 
 **Where the work happens.** The driver task does only what must be serialized: framing, HPACK, stream-ID assignment, flow-control accounting, and scheduling. Body compression runs in a small per-stream *pump* task that polls the application's body. Body decompression runs inside `RecvBody::poll_frame`, on whichever task reads the body. A slow or CPU-heavy body therefore never stalls the driver, and compression work spreads across cores.
 
@@ -108,14 +108,14 @@ weft/
     WEFT-1.md                # normative rules extracted from DESIGN.md, with rule IDs
     vectors/                 # hex test vectors shared by every test
   crates/
-    weft-proto/              # sans-IO: no tokio, no sockets
+    weftmux-proto/              # sans-IO: no tokio, no sockets
       src/ frame.rs settings.rs error.rs head.rs validate.rs hpack.rs
            body_codec.rs stream_state.rs flow.rs limits.rs abuse.rs
-    weft-core/               # tokio driver
+    weftmux-core/               # tokio driver
       src/ config.rs conn.rs driver.rs handle.rs incoming.rs
            pump.rs body.rs tunnel.rs shutdown.rs error.rs metrics.rs
-    weft-hyper/              # optional glue and examples
-    weft-cluster/            # optional: admission, placement, pools, forwarding
+    weftmux-hyper/              # optional glue and examples
+    weftmux-cluster/            # optional: admission, placement, pools, forwarding
       src/ admit.rs placement.rs token.rs directory.rs peer.rs
            forward.rs pool.rs node.rs
   fuzz/                      # cargo-fuzz targets
@@ -133,15 +133,15 @@ weft/
 | --- | --- | --- |
 | `bytes` | Zero-copy buffers | Frame payloads are `Bytes` |
 | `http`, `http-body`, `http-body-util` | Message and body types | The public API speaks these types |
-| `tokio` (io-util, sync, time, macros, rt) | Driver, pumps, channels, timers | `weft-core` only |
+| `tokio` (io-util, sync, time, macros, rt) | Driver, pumps, channels, timers | `weftmux-core` only |
 | `zstd` | Body compression | Needs a streaming encoder with flush, and a streaming decoder with a window-log cap |
 | An HPACK implementation | Head compression | Evaluate existing crates, or write one and fuzz it; it is a few hundred lines. It must expose never-indexed literals and a running decoded-size count |
 | `thiserror`, `tracing` | Errors, diagnostics |  |
-| `chitchat` or `foca` | Cluster membership and directory (gossip) | `weft-cluster` only; behind a trait; evaluate both |
-| `hmac`, `sha2` | Join tokens | `weft-cluster` only |
+| `chitchat` or `foca` | Cluster membership and directory (gossip) | `weftmux-cluster` only; behind a trait; evaluate both |
+| `hmac`, `sha2` | Join tokens | `weftmux-cluster` only |
 | `proptest`, `criterion`, `libfuzzer-sys`, `hyper`, `tokio-test` | Dev only | Tests, benches, interop |
 
-Rule for contributors: `weft-proto` must never depend on tokio or touch I/O.
+Rule for contributors: `weftmux-proto` must never depend on tokio or touch I/O.
 
 ## 3. Connection lifecycle
 
@@ -195,7 +195,7 @@ Rules: `last_stream_id` is 0, 2,147,483,647, or an ID of the receiver's parity. 
 
 **Abrupt close.** If the transport drops, every in-flight stream fails with a connection-closed error. A request whose head was never written is marked retryable; one that was partly sent is not, because the library cannot know whether the peer acted on it. A retryable error hands the request head back to the caller, and a body wrapped in `ReplayBody` can be sent again (section 9).
 
-**Retirement and reconnection.** `weft-core` does not reconnect: the caller dials again and runs the handshake on the new transport, or uses the `weft-cluster` client pool, which does this (section 11). To allow make-before-break, `Handle::draining()` resolves as soon as either side starts a graceful shutdown. The library also starts a graceful shutdown on its own when its next stream ID passes 2,147,483,647 − 2^24, well before IDs run out (section 5). A `Handle` from a dead connection returns an error from then on.
+**Retirement and reconnection.** `weftmux-core` does not reconnect: the caller dials again and runs the handshake on the new transport, or uses the `weftmux-cluster` client pool, which does this (section 11). To allow make-before-break, `Handle::draining()` resolves as soon as either side starts a graceful shutdown. The library also starts a graceful shutdown on its own when its next stream ID passes 2,147,483,647 − 2^24, well before IDs run out (section 5). A `Handle` from a dead connection returns an error from then on.
 
 | Timer | Default | Config field |
 | --- | --- | --- |
@@ -560,7 +560,7 @@ For high-throughput deployments, 65,536 for `max_frame_size` and `max_head_size`
 
 ## 9. Rust API
 
-The API mirrors hyper and h2: a driver future you spawn, a clonable handle for sending, and a stream of inbound requests. This is a sketch of the public surface in `weft-core`, to be refined while implementing.
+The API mirrors hyper and h2: a driver future you spawn, a clonable handle for sending, and a stream of inbound requests. This is a sketch of the public surface in `weftmux-core`, to be refined while implementing.
 
 ```rust
 // ---- setup ----------------------------------------------------------
@@ -617,7 +617,7 @@ impl Incoming {
 // (also implements futures_core::Stream)
 
 pub struct Inbound {
-    /// Tunnel requests carry `weft_core::ext::Protocol` in their extensions
+    /// Tunnel requests carry `weftmux_core::ext::Protocol` in their extensions
     /// (the Upgrade token), and CONNECT requests have method CONNECT.
     pub request: http::Request<RecvBody>,
     pub responder: Responder,
@@ -715,7 +715,7 @@ A refused stream can arrive after the pump has already sent part of the body, be
 **Usage: server side (public reverse proxy)**
 
 ```rust
-let (handle, _incoming, conn) = weft_core::handshake(tcp, Role::Server, cfg).await?;
+let (handle, _incoming, conn) = weftmux_core::handshake(tcp, Role::Server, cfg).await?;
 tokio::spawn(conn);
 registry.insert(route_key, handle.clone());   // routing is the caller's job
 // When handle.draining() resolves, stop routing new work here once a replacement registers.
@@ -752,7 +752,7 @@ async fn edge(req: Request<hyper::body::Incoming>) -> Result<Response<BoxBody>, 
 
 ```rust
 let tcp = TcpStream::connect(addr).await?;
-let (_handle, mut incoming, conn) = weft_core::handshake(tcp, Role::Client, cfg).await?;
+let (_handle, mut incoming, conn) = weftmux_core::handshake(tcp, Role::Client, cfg).await?;
 tokio::spawn(conn);
 
 while let Some(inbound) = incoming.next().await {
@@ -763,9 +763,9 @@ while let Some(inbound) = incoming.next().await {
     let upstream = upstream.clone();
     tokio::spawn(async move {
         if responder.is_tunnel() {
-            // weft-hyper: send the upgrade upstream, accept_tunnel with its 101,
+            // weftmux-hyper: send the upgrade upstream, accept_tunnel with its 101,
             // then copy bytes both ways between the Tunnel and hyper's Upgraded.
-            return weft_hyper::proxy_tunnel(request, responder, &upstream).await;
+            return weftmux_hyper::proxy_tunnel(request, responder, &upstream).await;
         }
         let response = match upstream.call(request).await {
             Ok(response) => response.map(|body| body.map_err(BoxError::from).boxed()),
@@ -782,9 +782,9 @@ while let Some(inbound) = incoming.next().await {
 - Outgoing bodies are pulled by pump tasks that poll only when their send buffer has room. A slow body producer cannot stall the driver, and a CPU-heavy one does not run on it.
 - Cancellation: dropping the `send_request` future before the head is written leaves no trace: no stream ID is used and nothing is HPACK-encoded. After that, it sends RST\_STREAM (`CANCEL`). Dropping a `RecvBody` follows the rules in section 8.
 - If the `Connection` is dropped, the transport closes and every handle returns an error.
-- `weft-proto` and `weft-core` use `#![forbid(unsafe_code)]`. `weft-proto` also denies `unwrap`, `expect`, and unchecked indexing in the decode path through clippy lints, since all input there is untrusted. The `zstd` crate wraps C code; the body-decoder fuzz target covers it.
-- Features in `weft-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
-- `weft-hyper` adds `Forwarder`, which implements both `tower::Service` and `hyper::service::Service`, forwards requests over one or more `Handle`s with the retry loop above, and turns Upgrade and CONNECT requests into tunnels joined to hyper's upgraded connection. It also adds `serve`, which answers an `Incoming` with any `tower::Service`, and `UpstreamProxy`, which proxies inbound requests, tunnels included, to an HTTP/1.1 upstream. (A newtype is needed because Rust's orphan rule forbids implementing `tower::Service` for `Handle` outside `weft-core`.)
+- `weftmux-proto` and `weftmux-core` use `#![forbid(unsafe_code)]`. `weftmux-proto` also denies `unwrap`, `expect`, and unchecked indexing in the decode path through clippy lints, since all input there is untrusted. The `zstd` crate wraps C code; the body-decoder fuzz target covers it.
+- Features in `weftmux-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
+- `weftmux-hyper` adds `Forwarder`, which implements both `tower::Service` and `hyper::service::Service`, forwards requests over one or more `Handle`s with the retry loop above, and turns Upgrade and CONNECT requests into tunnels joined to hyper's upgraded connection. It also adds `serve`, which answers an `Incoming` with any `tower::Service`, and `UpstreamProxy`, which proxies inbound requests, tunnels included, to an HTTP/1.1 upstream. (A newtype is needed because Rust's orphan rule forbids implementing `tower::Service` for `Handle` outside `weftmux-core`.)
 
 **Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, or a connection window smaller than the stream window. `max_head_size` may exceed `max_frame_size - 16`: the defaults are 16,384 for both, and a sender caps heads at `min(MAX_HEAD_SIZE, MAX_FRAME_SIZE - 16)` anyway (section 7).
 
@@ -799,7 +799,7 @@ Every input from the peer is untrusted. Each limit below has a default, a place 
 | Concurrent peer-initiated streams | 1,000 | RST\_STREAM `REFUSED_STREAM` |
 | Streams opened but not yet taken by the application (accept queue) | 256; size it for request bursts, since a burst of heads can arrive in one read | RST\_STREAM `REFUSED_STREAM` |
 | Local requests waiting for a stream slot | 1,024, each for at most 10 s | `Error::Overloaded`, retryable; the edge answers 503 |
-| Bytes buffered across every connection in the process | `memory_budget`; off in `weft-core`, set by `weft-cluster` (below) | Credit and body polling slow down; a cluster node stops admitting clients |
+| Bytes buffered across every connection in the process | `memory_budget`; off in `weftmux-core`, set by `weftmux-cluster` (below) | Credit and body polling slow down; a cluster node stops admitting clients |
 | Decoded head or trailer size | 16,384 bytes | RST\_STREAM `HEAD_TOO_LARGE` |
 | Informational heads per stream | 16 | RST\_STREAM `ENHANCE_YOUR_CALM` |
 | Frame size | 16,384 bytes | GOAWAY `FRAME_SIZE_ERROR` |
@@ -819,7 +819,7 @@ Every input from the peer is untrusted. Each limit below has a default, a place 
 
 The reset limits are separate on purpose. Browsers cancel requests all the time (navigation, aborted fetches), and a proxy forwards those cancellations as `CANCEL`, so a flat cap on resets would shut down healthy, busy connections. Resets of streams the application never accepted cost almost nothing to handle and are the signature of a rapid-reset attack, so they get a tight rate limit. Resets of accepted streams are judged by their share of all traffic instead. Both thresholds are configurable.
 
-**Memory budget per connection** (defaults, worst case). Measured in phase 4 by the security and memory tests (`weft-core` `tests/security.rs` and `tests/memory.rs`, which count the Rust heap) and by asking zstd for its context sizes (`weft-proto` `tests/zstd_contexts.rs`, zstd 1.6.0), since zstd allocates outside the Rust heap.
+**Memory budget per connection** (defaults, worst case). Measured in phase 4 by the security and memory tests (`weftmux-core` `tests/security.rs` and `tests/memory.rs`, which count the Rust heap) and by asking zstd for its context sizes (`weftmux-proto` `tests/zstd_contexts.rs`, zstd 1.6.0), since zstd allocates outside the Rust heap.
 
 | Item | Bound | Measured |
 | --- | --- | --- |
@@ -845,7 +845,7 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
 - **Decoder contexts** stay bounded per connection by `MAX_COMPRESSED_STREAMS`.
 - **Admission.** When usage stays above 90% for 10 s, a cluster node marks itself in gossip as not accepting clients, so placement moves new clients elsewhere, and it refuses new client connections with `ENHANCE_YOUR_CALM`. Clients already connected keep working. The node accepts clients again once usage falls below 80%.
 
-`weft-core` has no budget by default, so a single connection behaves as before. `weft-cluster` sets one by default: half the memory limit detected from the container (cgroup), or 4 GiB if none is found. It also uses smaller defaults on client connections: a 4 MiB connection window, a 4 MiB send buffer limit, and 8 compressed streams. That lowers the worst case per client connection from about 80 MiB to about 36 MiB.
+`weftmux-core` has no budget by default, so a single connection behaves as before. `weftmux-cluster` sets one by default: half the memory limit detected from the container (cgroup), or 4 GiB if none is found. It also uses smaller defaults on client connections: a 4 MiB connection window, a 4 MiB send buffer limit, and 8 compressed streams. That lowers the worst case per client connection from about 80 MiB to about 36 MiB.
 
 **Threats and mitigations**
 
@@ -878,7 +878,7 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
 **Observability**
 
 - **Tracing.** One span per connection (role) and one per stream (ID). Frame events at `debug` log the type, flags, length, and stream ID, never payloads or header values. Names on the sensitive-header list are never logged. GOAWAY debug text is escaped and truncated.
-- **Metrics hook.** `weft-core::metrics::Observer` is a trait with no-op defaults, so users can bridge to Prometheus or similar without a dependency. Callbacks cover:
+- **Metrics hook.** `weftmux-core::metrics::Observer` is a trait with no-op defaults, so users can bridge to Prometheus or similar without a dependency. Callbacks cover:
   - frames sent and received, by type;
   - body bytes before and after compression, per direction;
   - streams opened and closed, with outcome;
@@ -889,8 +889,8 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
   - active-stream gauge, encoder and decoder contexts in use, send-buffer bytes, and HPACK table size;
   - stream IDs remaining, and the start of draining;
   - requests waiting for a stream slot, `Overloaded` errors, and memory budget use, with time spent waiting on it.
-- **Trace context across hops.** Weft passes `traceparent` and `tracestate` through like any other header. `weft-cluster` opens a span for each forward hop and, when a tracer is configured, injects that span's context into the forwarded request, so the hop between nodes shows up in the trace.
-- **Cluster metrics** (`weft-cluster`):
+- **Trace context across hops.** Weft passes `traceparent` and `tracestate` through like any other header. `weftmux-cluster` opens a span for each forward hop and, when a tracer is configured, injects that span's context into the forwarded request, so the hop between nodes shows up in the trace.
+- **Cluster metrics** (`weftmux-cluster`):
   - forwards by outcome, retries after `REFUSED_STREAM`, and retries skipped because the body could not be replayed;
   - requests that ran out of deadline, by hop;
   - placement changes, and disagreements between the views clients receive;
@@ -901,7 +901,7 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
 
 ## 11. Clustering and client placement
 
-Several server instances, called nodes, can form a cluster. Each client instance keeps connections to several nodes, so losing one node never cuts it off. A node that receives a request for a client it has no connection to forwards the request to a node that has one. All of this is optional and lives in the `weft-cluster` crate. On the wire it adds one exchange, admission (HELLO, then PLACEMENT), on connections from clients. Connections between nodes skip it.
+Several server instances, called nodes, can form a cluster. Each client instance keeps connections to several nodes, so losing one node never cuts it off. A node that receives a request for a client it has no connection to forwards the request to a node that has one. All of this is optional and lives in the `weftmux-cluster` crate. On the wire it adds one exchange, admission (HELLO, then PLACEMENT), on connections from clients. Connections between nodes skip it.
 
 ```text
  First connection, through the load balancer:
@@ -1099,13 +1099,13 @@ A client ID names one client instance. A misconfigured deployment, or an old pro
 | Two live sessions with one client ID | Displace the older | `duplicate_client_ids` |
 | Memory budget per node | Half the container's memory limit, or 4 GiB | `memory_budget` |
 
-**API sketch (`weft-cluster`)**
+**API sketch (`weftmux-cluster`)**
 
 ```rust
 // ---- node (server side) ----------------------------------------------
 let mut gossip = GossipConfig::new("edge-3", "10.0.1.13:7946".parse()?);
 gossip.seeds = vec!["10.0.1.11:7946".into(), "10.0.2.12:7946".into()];
-let node = weft_cluster::Node::builder("edge-3")
+let node = weftmux_cluster::Node::builder("edge-3")
     .zone("eu-west-1b")
     .client_address("edge-3.example.net:7443", "edge-3.example.net") // sent in PLACEMENT
     .peer_address("10.0.1.13:7444")                  // internal port, cluster mTLS
@@ -1144,7 +1144,7 @@ pub struct Admission {
 node.revoke(Revocation::client("orders-svc/7"), "credentials rotated").await?;
 
 // ---- client side -------------------------------------------------------
-let pool = weft_cluster::ClientPool::builder()
+let pool = weftmux_cluster::ClientPool::builder()
     .client_id("orders-svc/7")
     .bootstrap("edge.example.net:7443")
     .dial(|addr, tls_name| async move { /* TCP + TLS with your credentials */ })
@@ -1194,16 +1194,16 @@ The order below is the build order. M2 and M3 are independent and can run in par
 | # | Milestone | Scope | Done when |
 | --- | --- | --- | --- |
 | M0 | Foundations | Workspace, CI, lint config, normative rules extracted into `spec/WEFT-1.md` with rule IDs, `spec/vectors/` created | CI is green on empty crates |
-| M1 | Frame codec (`weft-proto`) | Frame header, all frame types, per-type length checks, SETTINGS, error codes, incremental decoder | Every hex vector in section 4 passes; round-trip property tests pass; frame fuzz target runs 10 minutes clean |
+| M1 | Frame codec (`weftmux-proto`) | Frame header, all frame types, per-type length checks, SETTINGS, error codes, incremental decoder | Every hex vector in section 4 passes; round-trip property tests pass; frame fuzz target runs 10 minutes clean |
 | M2 | Head codec and HTTP mapping | HPACK with sensitive-field rules, pseudo-headers, validation, hop-by-hop rules, head-size accounting | RFC 7541 vectors pass; head round-trip and rejection properties pass; oversize heads and trailers behave as section 7 says |
 | M3 | Body codec | One zstd frame per half, arbitrary slicing, lazy chunked decoding, window, ratio, and truncation checks, compression policy | Round-trip with random chunk sizes and slicing passes; bomb and truncation tests hit their limits; per-context memory measured |
-| M4 | Pure state machine and flow control | Half grammars, stream states, closed-stream rules, early-response logic, wire-byte windows with refunds, credit reclaim, scheduler logic, abuse counters, all in `weft-proto` | Model-based tests (including crossing frames) and flow-control conservation tests pass |
-| M5 | Driver (`weft-core`) | Handshake with SETTINGS wait, reader and writer, body pumps, `Handle`, `Incoming`, `Responder`, `RecvBody`, keepalive, write-stall timeout, two-phase GOAWAY, retirement, cancellation, bounded pending-open queue, `SendError` and `ReplayBody`, `MemoryBudget` | 1,000 concurrent streams on loopback; `ChaosIo` tests pass; the stream table and buffers are empty after every test |
+| M4 | Pure state machine and flow control | Half grammars, stream states, closed-stream rules, early-response logic, wire-byte windows with refunds, credit reclaim, scheduler logic, abuse counters, all in `weftmux-proto` | Model-based tests (including crossing frames) and flow-control conservation tests pass |
+| M5 | Driver (`weftmux-core`) | Handshake with SETTINGS wait, reader and writer, body pumps, `Handle`, `Incoming`, `Responder`, `RecvBody`, keepalive, write-stall timeout, two-phase GOAWAY, retirement, cancellation, bounded pending-open queue, `SendError` and `ReplayBody`, `MemoryBudget` | 1,000 concurrent streams on loopback; `ChaosIo` tests pass; the stream table and buffers are empty after every test |
 | M6 | Full HTTP surface | Trailers, informational responses, early responses, `Content-Length` checks on both sides, error mapping | Interop cases pass for trailers, 100 and 103, HEAD, 204, and early 413 |
 | M7 | Tunnels | `open_tunnel`, `accept_tunnel`, Upgrade and CONNECT, half-close | WebSocket echo works through a tunnel; half-close tests pass |
-| M8 | Adapters and examples (`weft-hyper`) | `tower::Service` glue, tunnel proxy helpers, `reverse_server` and `tunnel_client` examples | Examples run end to end with `curl` and a browser |
+| M8 | Adapters and examples (`weftmux-hyper`) | `tower::Service` glue, tunnel proxy helpers, `reverse_server` and `tunnel_client` examples | Examples run end to end with `curl` and a browser |
 | M9 | Hardening and 0.1.0 | Long fuzz runs, security tests, memory-budget check, benchmark baseline, docs | The release bar in section 12 is met |
-| M10 | Cluster (`weft-cluster`) | Admission frames, placement with view digests and versioned algorithms, client pool, join tokens, revocation, duplicate-ID handling, gossip directory, peer links with their own profile, forwarding with replay, deadlines, and two-choice routing, `cluster_node` and `cluster_client` examples | A 5-node test cluster survives killing or draining any node with no client losing connectivity; forwarding retries pass; a reconnect storm stays within admission limits; clients do not re-authenticate during membership changes |
+| M10 | Cluster (`weftmux-cluster`) | Admission frames, placement with view digests and versioned algorithms, client pool, join tokens, revocation, duplicate-ID handling, gossip directory, peer links with their own profile, forwarding with replay, deadlines, and two-choice routing, `cluster_node` and `cluster_client` examples | A 5-node test cluster survives killing or draining any node with no client losing connectivity; forwarding retries pass; a reconnect storm stays within admission limits; clients do not re-authenticate during membership changes |
 
 **Suggested first steps.** Create the workspace and CI (M0). Then write the frame codec against the hex vectors in section 4 (M1), because every later layer depends on it and its tests are the cheapest to get right.
 
@@ -1216,7 +1216,7 @@ Each decision below is a proposal. Change any of them before implementation star
 | D1 | HPACK for heads | Built for headers, supports never-indexed fields, widely implemented | Stateless zstd with a trained dictionary decodes each head independently and simplifies concurrency, but is weaker against size side channels inside one head. Revisit if the in-order decode rule limits throughput. |
 | D2 | zstd only for bodies in v1 | Good ratio and speed, and it supports flushing | Codec IDs leave room for deflate and brotli. Add them if a peer needs them. |
 | D3 | Symmetric roles, odd and even stream IDs | One library serves both sides, and either side can send requests | If only server-to-client requests are ever needed, the client half of `Handle` can be dropped from the public API. |
-| D4 | tokio only in `weft-core`; `weft-proto` is runtime-free | Keeps v1 small while leaving room for other runtimes | Add a runtime abstraction only if users ask. |
+| D4 | tokio only in `weftmux-core`; `weftmux-proto` is runtime-free | Keeps v1 small while leaving room for other runtimes | Add a runtime abstraction only if users ask. |
 | D5 | No authentication inside the library | Deployments differ: mTLS, tokens, private network | Add an optional in-band AUTH frame if users need it. |
 | D6 | SETTINGS fixed for the life of a connection, and no streams until the peer's SETTINGS arrive | No acknowledgement handshake, no table-resize or window races; costs at most one one-way delay per connection | Revisit if long-lived connections need retuning; that would need a SETTINGS ACK. |
 | D7 | Heads always fit in one frame; no CONTINUATION | Removes a frame type and a class of interleaving bugs; the size accounting and the no-longer-Huffman rule guarantee the fit | None planned. |
@@ -1255,7 +1255,7 @@ Each decision below is a proposal. Change any of them before implementation star
 3. How many concurrent streams (including long-lived WebSockets and server-sent events) and how much throughput do you expect on one connection? That decides `max_concurrent_streams`, the window defaults, and the memory budget in section 10.
 4. What request rate do you expect per connection? At 10,000 requests per second, stream IDs last about 30 hours (D16).
 5. Will Weft run directly over TLS, or behind an existing TLS terminator? This affects keepalive defaults and where authentication lives.
-6. Which license, and which crate names? Checked on 30 November 2026: `weft-proto`, `weft-hyper`, and `weft-cluster` are free on crates.io, but `weft-core` (an unrelated agent runtime, 0.1.1) and `weft` (an HTML templating crate) are taken. Publishing needs a new name for the core crate, or the whole family, before 0.1.0 goes out. Packaging `weft-hyper` already resolves `weft-core = "0.1"` to the unrelated crate.
+6. Which license? MIT OR Apache-2.0 until decided. Crate names are settled (1 December 2026): `weft-core` and `weft` belonged to unrelated crates, so the family is `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, and `weftmux-cluster`, all free on crates.io then, as was `weftmux` itself. The protocol keeps the name `WEFT/1`.
 7. How many nodes, zones, and routes (tenants) do you expect? This decides between gossip and a store for the directory (D23), and whether a full mesh of peer links is acceptable.
 8. Can clients reach each node's direct address, or only the load balancer? If only the load balancer, each node needs its own hostname on it, for example routed by SNI.
 9. Is a `pool_size` of 3, one node per zone in a three-zone region, the right default?
@@ -1274,11 +1274,17 @@ Each decision below is a proposal. Change any of them before implementation star
 
 ## 15. Changes
 
+**v0.4.5: crate names**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Crate names | `weft-proto`, `weft-core`, `weft-hyper`, `weft-cluster` | `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`; the protocol stays `WEFT/1`, and so do its preface, header names, and token and placement domains (open question 6) | `weft-core` and `weft` are other projects' crates, and packaging the adapter resolved `weft-core` to one of them |
+
 **v0.4.4: findings from implementing the cluster (phase 5)**
 
 | Area | Before | Now | Why |
 | --- | --- | --- | --- |
-| Admission API | Unspecified | `weft_core::admission`: `connect` sends HELLO with the SETTINGS and resolves on PLACEMENT; `accept` reads HELLO inside the handshake and returns a pending admission that the node admits or refuses (section 11, W-ADM-03 to 06) | The node's driver must not start, and nothing may be read after HELLO, until the `Admit` hook decides |
+| Admission API | Unspecified | `weftmux_core::admission`: `connect` sends HELLO with the SETTINGS and resolves on PLACEMENT; `accept` reads HELLO inside the handshake and returns a pending admission that the node admits or refuses (section 11, W-ADM-03 to 06) | The node's driver must not start, and nothing may be read after HELLO, until the `Admit` hook decides |
 | Forwarding headers | `weft-hop`, `weft-deadline` | Also `weft-route`, stripped and accepted like the others (section 11, W-CLU-09) | The holder must know which route the first node chose it for |
 | Route timeouts | The `Admission` override was known only to the holder | Published with the session in the directory (section 11) | A first node without a local holder used the 60 s default; found by the deadline test |
 | Releasing connections | The client closed connections its adopted view left out | Nodes release them; the client closes one only for `max_connections` (D34) | In the partition test the client hung up on one side; in the drain test a client fell to one connection |
@@ -1306,7 +1312,7 @@ Each decision below is a proposal. Change any of them before implementation star
 
 | Area | Before | Now | Why |
 | --- | --- | --- | --- |
-| Adapter API | `impl tower::Service for Handle` in `weft-hyper` | `Forwarder`, a newtype implementing `tower::Service` and `hyper::service::Service` (section 9) | Rust's orphan rule forbids the original |
+| Adapter API | `impl tower::Service for Handle` in `weftmux-hyper` | `Forwarder`, a newtype implementing `tower::Service` and `hyper::service::Service` (section 9) | Rust's orphan rule forbids the original |
 | Rejected tunnels | How the initiator's half ends was unspecified | The initiator sends an empty DATA with `END_STREAM`; the responder discards the half (section 6) | Tunnel requests never carry `END_STREAM`, so without a rule the stream could never close |
 | Informational responses | Sent, but no way to receive them | `ext::OnInformational` callback in request extensions (section 6) | The requester had no API for 1xx |
 | HTTP/1.1 trailers | Assumed to pass through | Need `TE: trailers` on the request and a `Trailer` header on the response (fidelity policy, section 6) | Found by the interop suite: hyper sends only declared trailers |
@@ -1331,7 +1337,7 @@ Each decision below is a proposal. Change any of them before implementation star
 | Admission during membership changes | A node outside its own view of a client's placement refused it | It admits the client as a landing connection with `RELEASE` (section 11, D28) | Every membership change sent clients back to full authentication |
 | Routing | Local connection always first | Power of two choices with a local bias; fall back to forwarding when the local connection is overloaded (section 11, D29) | Load followed how many connections each instance held |
 | Peer links | One link per pair with client-connection limits, redialed with backoff | Own profile (10,000 streams, larger windows), up to 4 per pair, replaced make-before-break (section 11, D31) | About 1,000 forwarded WebSockets between two nodes blocked every other forward |
-| Memory | Budget per connection only | Process-wide `MemoryBudget`; credit granted from it; smaller client-connection defaults in `weft-cluster` (section 10, D30) | 1,000 client connections could pin about 58 GiB |
+| Memory | Budget per connection only | Process-wide `MemoryBudget`; credit granted from it; smaller client-connection defaults in `weftmux-cluster` (section 10, D30) | 1,000 client connections could pin about 58 GiB |
 | Revocation | None; tokens and connections outlived revoked credentials | Gossiped revocation list; tokens bound to the client certificate; optional re-validation (sections 10, 11, D32) | A revoked client kept serving for hours |
 | Duplicate client IDs | Undefined | The newer session displaces the older with new error code 14, `SESSION_DISPLACED` (sections 5, 11, D32) | Two processes with one ID silently split traffic |
 | Join token expiry | Exact | Allows `token_skew` of 30 s (section 11) | Node clocks differ |
@@ -1346,7 +1352,7 @@ Each decision below is a proposal. Change any of them before implementation star
 | Placement | Each client gets the direct addresses of other nodes, chosen deterministically and spread across zones; the list never includes the node sending it | 11 |
 | Client pool | Follows its placement, changes connections make-before-break, and falls back to the bootstrap address | 11 |
 | Forwarding | Requests for clients held elsewhere go over peer links, with a `weft-hop` header and retry on `REFUSED_STREAM` | 11 |
-| Scope | Routing and reconnect stay outside `weft-core`, but the optional `weft-cluster` crate provides them | 1, 2 |
+| Scope | Routing and reconnect stay outside `weftmux-core`, but the optional `weftmux-cluster` crate provides them | 1, 2 |
 
 **v0.2: review fixes**
 
