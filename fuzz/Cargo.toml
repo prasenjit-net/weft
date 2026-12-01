@@ -1,0 +1,53 @@
+[package]
+name = "weftmux-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bytes = "1"
+http = "1"
+weftmux-proto = { path = "../crates/weftmux-proto" }
+weftmux-core = { path = "../crates/weftmux-core" }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt", "time", "io-util", "macros", "test-util"] }
+
+# One binary per target; see README.md for how to run them.
+[[bin]]
+name = "frame_decoder"
+path = "fuzz_targets/frame_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpack_decoder"
+path = "fuzz_targets/hpack_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "head_decoder"
+path = "fuzz_targets/head_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "body_decoder"
+path = "fuzz_targets/body_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "connection"
+path = "fuzz_targets/connection.rs"
+test = false
+doc = false
+bench = false

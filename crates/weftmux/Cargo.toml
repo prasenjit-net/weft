@@ -1,0 +1,40 @@
+[package]
+name = "weftmux"
+description = "HTTP over one persistent, multiplexed, compressed connection (the WEFT/1 protocol): the umbrella crate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+weftmux-proto.workspace = true
+weftmux-core.workspace = true
+weftmux-hyper = { workspace = true, optional = true }
+weftmux-cluster = { workspace = true, optional = true }
+
+[features]
+default = ["zstd"]
+# Body compression with zstd.
+zstd = ["weftmux-core/zstd"]
+# weftmux-hyper: hyper and tower adapters for the browser and service sides.
+hyper = ["dep:weftmux-hyper"]
+# weftmux-cluster: nodes, client pools, and forwarding between nodes.
+cluster = ["dep:weftmux-cluster"]
+# The cluster with membership over chitchat gossip.
+gossip = ["cluster", "weftmux-cluster/gossip"]
+
+[dev-dependencies]
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["full"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

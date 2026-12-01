@@ -4,3 +4,5 @@
 /fuzz/corpus/*/.tmp*
 /fuzz/artifacts
 .DS_Store
+/fuzz/coverage
+/fuzz/artifacts

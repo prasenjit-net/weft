@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  test:
+    name: Test (${{ matrix.rust }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: [stable, "1.88"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-features
+      - name: weftmux-proto without zstd
+        run: cargo test -p weftmux-proto --no-default-features
+      - name: More property-test cases
+        if: matrix.rust == 'stable'
+        run: cargo test -p weftmux-proto --release
+        env:
+          PROPTEST_CASES: "2000"
+      - name: More hostile-I/O seeds
+        if: matrix.rust == 'stable'
+        run: cargo test -p weftmux-core --test chaos --release
+        env:
+          WEFT_CHAOS_SEEDS: "200"
+      - name: weftmux-core without zstd
+        run: cargo test -p weftmux-core --no-default-features
+      - name: weftmux-cluster without gossip
+        run: cargo test -p weftmux-cluster --no-default-features
+
+  layering:
+    name: weftmux-proto stays runtime-free
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: No tokio or I/O runtime in weftmux-proto
+        run: |
+          if cargo tree -p weftmux-proto -e normal --prefix none | grep -E '^(tokio|async-std|smol|mio) '; then
+            echo "weftmux-proto must not depend on an async runtime (DESIGN.md section 2)"
+            exit 1
+          fi
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  fuzz-smoke:
+    name: Fuzz smoke (60 s per target)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: Run each target
+        working-directory: fuzz
+        run: |
+          for target in $(cargo +nightly fuzz list); do
+            mkdir -p "corpus/$target"
+            # The prebuilt cargo-fuzz is a musl binary; name the host target
+            # so it does not default to musl, whose std is not installed.
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu \
+              "$target" "corpus/$target" "seeds/$target" -- \
+              -max_total_time=60 -rss_limit_mb=2048 -timeout=10
+          done
+
+  semver:
+    name: cargo-semver-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the public API against the last published release
+        run: |
+          # Compares each crate with its newest release on crates.io. Until
+          # the first release (and while the names are unsettled, DESIGN.md
+          # open question 6) there is no baseline of ours, so the check is
+          # skipped rather than compared with an unrelated crate.
+          if [ ! -f .github/semver-baseline ]; then
+            echo "::notice::No published baseline yet; semver check skipped until the first release."
+            exit 0
+          fi
+          for crate in $(cat .github/semver-baseline); do
+            cargo semver-checks check-release -p "$crate"
+          done

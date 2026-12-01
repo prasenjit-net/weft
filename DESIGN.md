@@ -2,7 +2,7 @@
 
 Nov 28, 2026 · @PP
 
-Weft carries HTTP messages over one persistent, multiplexed, compressed TCP connection, so a reverse proxy can hand requests to a client that dialed out to it. This is draft v0.4 of the protocol (`WEFT/1`) and its Rust library. v0.2 revised v0.1 after a design review, v0.3 added clustering across several server instances (section 11), and v0.4 closes gaps found in a second review: retries with request bodies, request deadlines, placement while cluster membership is changing, peer-link capacity, a node-wide memory budget, load balancing, revocation, and duplicate client IDs. Section 15 lists what changed in each draft and why.
+Weft carries HTTP messages over one persistent, multiplexed, compressed TCP connection, so a reverse proxy can hand requests to a client that dialed out to it. This is draft v0.4 of the protocol (`WEFT/1`) and its Rust library. v0.2 revised v0.1 after a design review, v0.3 added clustering across several server instances (section 11), and v0.4 closes gaps found in a second review: retries with request bodies, request deadlines, placement while cluster membership is changing, peer-link capacity, a node-wide memory budget, load balancing, revocation, and duplicate client IDs. Section 15 lists what changed in each draft and why. The Rust crates are named `weftmux-*`; the protocol is `WEFT/1`, and this document calls it Weft.
 
 [![Weft design overview: cluster topology and request path, library layers, connection setup, frames, and flow control](design-overview.svg)](design-overview.svg)
 
@@ -27,7 +27,7 @@ Weft lets a public-facing proxy forward HTTP requests to a client that connected
 
 - Parsing or writing HTTP/1.1 text on the wire. Edge code (for example hyper) does that and hands Weft `http::Request` and `http::Response` values.
 - TLS, authentication, and authorization. The caller owns these; the cluster layer calls a caller-supplied hook to admit clients.
-- Routing, reconnect logic, retries, and load balancing inside `weft-core`. The core reports when a connection is retiring and which failures are safe to retry. The optional `weft-cluster` crate builds client pools, placement, and forwarding on top of it (section 11); without that crate, the caller does this.
+- Routing, reconnect logic, retries, and load balancing inside `weftmux-core`. The core reports when a connection is retiring and which failures are safe to retry. The optional `weftmux-cluster` crate builds client pools, placement, and forwarding on top of it (section 11); without that crate, the caller does this.
 - Server push, stream priorities, datagrams, and HTTP/3 semantics.
 - Wire compatibility with HTTP/2. Weft borrows ideas from h2 but is a different protocol.
 
@@ -64,13 +64,13 @@ The library has three layers, plus an optional cluster layer (section 11). The l
                         v
                    Handle::send_request / open_tunnel
  +----------------------+-----------------------------------+
- | weft-core   driver task, stream table, flow control,      |
+ | weftmux-core   driver task, stream table, flow control,      |
  |             scheduler, keepalive, body pumps              |
- | weft-proto  frame codec, HPACK, body codec, state types   |
+ | weftmux-proto  frame codec, HPACK, body codec, state types   |
  +----------------------+-----------------------------------+
                         |  one TCP/TLS connection, dialed by the client
  +----------------------+-----------------------------------+
- | weft-core + weft-proto  (same crates, Role::Client)       |
+ | weftmux-core + weftmux-proto  (same crates, Role::Client)       |
  +----------------------+-----------------------------------+
                         v
                    Incoming -> (Request, Responder)
@@ -80,10 +80,10 @@ The library has three layers, plus an optional cluster layer (section 11). The l
 
 | Layer | Crate | Responsibility | Async? |
 | --- | --- | --- | --- |
-| L1 codec | `weft-proto` | Frame encode/decode, SETTINGS, error codes, HPACK head codec, header validation, body compressor and decompressor, stream state machine, window accounting, abuse counters | No |
-| L2 mux | `weft-core` | Handshake, driver task, stream table, scheduler, body pumps, keepalive, shutdown, public `Handle`/`Incoming` API, body and tunnel types | Yes (tokio) |
-| L3 adapters | `weft-hyper` | Optional: `tower::Service` for `Handle`, a helper to serve `Incoming` with a `Service`, tunnel proxy helpers, runnable examples | Yes |
-| L4 cluster | `weft-cluster` | Optional: admission, placement, client pools, join tokens, gossip directory, peer links, forwarding between nodes | Yes |
+| L1 codec | `weftmux-proto` | Frame encode/decode, SETTINGS, error codes, HPACK head codec, header validation, body compressor and decompressor, stream state machine, window accounting, abuse counters | No |
+| L2 mux | `weftmux-core` | Handshake, driver task, stream table, scheduler, body pumps, keepalive, shutdown, public `Handle`/`Incoming` API, body and tunnel types | Yes (tokio) |
+| L3 adapters | `weftmux-hyper` | Optional: `tower::Service` for `Handle`, a helper to serve `Incoming` with a `Service`, tunnel proxy helpers, runnable examples | Yes |
+| L4 cluster | `weftmux-cluster` | Optional: admission, placement, client pools, join tokens, gossip directory, peer links, forwarding between nodes | Yes |
 
 **Where the work happens.** The driver task does only what must be serialized: framing, HPACK, stream-ID assignment, flow-control accounting, and scheduling. Body compression runs in a small per-stream *pump* task that polls the application's body. Body decompression runs inside `RecvBody::poll_frame`, on whichever task reads the body. A slow or CPU-heavy body therefore never stalls the driver, and compression work spreads across cores.
 
@@ -108,14 +108,14 @@ weft/
     WEFT-1.md                # normative rules extracted from DESIGN.md, with rule IDs
     vectors/                 # hex test vectors shared by every test
   crates/
-    weft-proto/              # sans-IO: no tokio, no sockets
+    weftmux-proto/              # sans-IO: no tokio, no sockets
       src/ frame.rs settings.rs error.rs head.rs validate.rs hpack.rs
            body_codec.rs stream_state.rs flow.rs limits.rs abuse.rs
-    weft-core/               # tokio driver
+    weftmux-core/               # tokio driver
       src/ config.rs conn.rs driver.rs handle.rs incoming.rs
            pump.rs body.rs tunnel.rs shutdown.rs error.rs metrics.rs
-    weft-hyper/              # optional glue and examples
-    weft-cluster/            # optional: admission, placement, pools, forwarding
+    weftmux-hyper/              # optional glue and examples
+    weftmux-cluster/            # optional: admission, placement, pools, forwarding
       src/ admit.rs placement.rs token.rs directory.rs peer.rs
            forward.rs pool.rs node.rs
   fuzz/                      # cargo-fuzz targets
@@ -133,15 +133,15 @@ weft/
 | --- | --- | --- |
 | `bytes` | Zero-copy buffers | Frame payloads are `Bytes` |
 | `http`, `http-body`, `http-body-util` | Message and body types | The public API speaks these types |
-| `tokio` (io-util, sync, time, macros, rt) | Driver, pumps, channels, timers | `weft-core` only |
+| `tokio` (io-util, sync, time, macros, rt) | Driver, pumps, channels, timers | `weftmux-core` only |
 | `zstd` | Body compression | Needs a streaming encoder with flush, and a streaming decoder with a window-log cap |
 | An HPACK implementation | Head compression | Evaluate existing crates, or write one and fuzz it; it is a few hundred lines. It must expose never-indexed literals and a running decoded-size count |
 | `thiserror`, `tracing` | Errors, diagnostics |  |
-| `chitchat` or `foca` | Cluster membership and directory (gossip) | `weft-cluster` only; behind a trait; evaluate both |
-| `hmac`, `sha2` | Join tokens | `weft-cluster` only |
+| `chitchat` or `foca` | Cluster membership and directory (gossip) | `weftmux-cluster` only; behind a trait; evaluate both |
+| `hmac`, `sha2` | Join tokens | `weftmux-cluster` only |
 | `proptest`, `criterion`, `libfuzzer-sys`, `hyper`, `tokio-test` | Dev only | Tests, benches, interop |
 
-Rule for contributors: `weft-proto` must never depend on tokio or touch I/O.
+Rule for contributors: `weftmux-proto` must never depend on tokio or touch I/O.
 
 ## 3. Connection lifecycle
 
@@ -154,6 +154,7 @@ Weft needs a reliable, ordered byte stream: TCP, TLS over TCP, a Unix socket, or
 3. **Before the peer's SETTINGS arrive.** A peer MAY send WINDOW\_UPDATE on stream 0 and PING. It MUST NOT open a stream until it has received the peer's SETTINGS. Every stream is therefore opened under the limits the receiver actually advertised, with nothing assumed in between. Both sides send their SETTINGS immediately, so this costs at most one one-way delay, once per connection. On a client connection where both sides set `FEATURES.ADMISSION`, streams also wait until admission completes (section 11).
 4. **Connection window.** The initial connection-level window is 65,535 bytes. A peer that wants more sends WINDOW\_UPDATE on stream 0 right after SETTINGS.
 5. **Handshake timeout.** If the peer's preface and SETTINGS have not both arrived within the handshake timeout (default 10 s), the connection is closed.
+6. **Read while writing.** A peer keeps reading while it writes its preface and SETTINGS, and until its own bytes are out. Two peers that each wrote everything before reading could block each other on a transport with small buffers.
 
 **SETTINGS payload and parameters**
 
@@ -194,7 +195,7 @@ Rules: `last_stream_id` is 0, 2,147,483,647, or an ID of the receiver's parity. 
 
 **Abrupt close.** If the transport drops, every in-flight stream fails with a connection-closed error. A request whose head was never written is marked retryable; one that was partly sent is not, because the library cannot know whether the peer acted on it. A retryable error hands the request head back to the caller, and a body wrapped in `ReplayBody` can be sent again (section 9).
 
-**Retirement and reconnection.** `weft-core` does not reconnect: the caller dials again and runs the handshake on the new transport, or uses the `weft-cluster` client pool, which does this (section 11). To allow make-before-break, `Handle::draining()` resolves as soon as either side starts a graceful shutdown. The library also starts a graceful shutdown on its own when its next stream ID passes 2,147,483,647 − 2^24, well before IDs run out (section 5). A `Handle` from a dead connection returns an error from then on.
+**Retirement and reconnection.** `weftmux-core` does not reconnect: the caller dials again and runs the handshake on the new transport, or uses the `weftmux-cluster` client pool, which does this (section 11). To allow make-before-break, `Handle::draining()` resolves as soon as either side starts a graceful shutdown. The library also starts a graceful shutdown on its own when its next stream ID passes 2,147,483,647 − 2^24, well before IDs run out (section 5). A `Handle` from a dead connection returns an error from then on.
 
 | Timer | Default | Config field |
 | --- | --- | --- |
@@ -416,7 +417,7 @@ A response head has exactly one pseudo-header, `:status`: three digits from 100 
 - The check is skipped for responses to HEAD, for statuses 204, 304, and 1xx, and on accepted tunnels.
 - Weft compression is transport-level and lossless. It never changes `Content-Encoding`, and a message that already has a `Content-Encoding` passes through untouched.
 
-**Informational responses.** 100, 102, 103, and other 1xx codes (except 101) go out as HEADERS with `kind` 1 before the final response. `Expect: 100-continue` passes through as an ordinary header. The responder may send the 100 itself, or the edge may answer it locally. A 101 is never `kind` 1: it is a final response (`kind` 2) with the `TUNNEL` flag.
+**Informational responses.** 100, 102, 103, and other 1xx codes (except 101) go out as HEADERS with `kind` 1 before the final response. The requester receives them through an `ext::OnInformational` callback placed in the request's extensions. `Expect: 100-continue` passes through as an ordinary header. The responder may send the 100 itself, or the edge may answer it locally. A 101 is never `kind` 1: it is a final response (`kind` 2) with the `TUNNEL` flag.
 
 **Trailers.** A TRAILERS frame carries regular headers only and must set `END_STREAM`. The encoder drops fields that govern framing, routing, or authentication, such as `content-length`, `host`, `transfer-encoding`, and `authorization`. Trailers obey the same size limit as heads (section 7).
 
@@ -429,7 +430,7 @@ A response head has exactly one pseudo-header, `:status`: three digits from 100 
 - **CONNECT request:** `:method` is `CONNECT`, `:authority` is the target, there is no `:scheme`, `:path`, or `:protocol`, and the `TUNNEL` flag is set.
 - A tunnel request MUST NOT carry `END_STREAM` and has no body. The initiator MUST NOT send DATA before it sees the accepting response; DATA before acceptance is a stream error (`PROTOCOL_ERROR`).
 - **Accepting:** the responder sends HEADERS `kind` 2 with the `TUNNEL` flag and status 101 (Upgrade) or 2xx (CONNECT). The 101 head carries no `upgrade` or `connection` field, since those are stripped. The browser-facing edge rebuilds `Upgrade: <token>` and `Connection: upgrade` from the request's `:protocol`. Fields such as `sec-websocket-accept` pass through.
-- **Rejecting:** any other response, without the `TUNNEL` flag, is an ordinary response with an ordinary body.
+- **Rejecting:** any other response, without the `TUNNEL` flag, is an ordinary response with an ordinary body. The initiator then ends its own half, which never carried a body, with an empty DATA frame with `END_STREAM`; the responder discards that half, as with an early response.
 - **After acceptance:** DATA frames in both directions carry raw bytes. There is no body codec and `Content-Length` is ignored. `END_STREAM` in one direction is a half-close, like a TCP FIN. RST\_STREAM aborts both directions. DATA stays subject to flow control.
 
 **Fidelity policy**
@@ -446,7 +447,7 @@ A response head has exactly one pseudo-header, `:status`: three digits from 100 
 | `http::Extensions` | No | Not part of the message, except the `Protocol` extension on tunnel requests |
 | Hop-by-hop headers | Removed | The edge rebuilds them |
 | Body bytes | Yes | Exactly; compression is lossless |
-| Trailers | Yes | Except the fields listed above |
+| Trailers | Yes | Except the fields listed above. Over HTTP/1.1 the request needs `TE: trailers`, and servers such as hyper send only trailers named in the response's `Trailer` header |
 
 ## 7. Compression
 
@@ -525,7 +526,7 @@ Many streams share one TCP connection. Without credit, one fast stream starves t
 **Backpressure to the application**
 
 - The receiver returns credit when the application **consumes** the bytes, not when they arrive. For an uncompressed body that is when the application reads them. For a compressed body it is when the decoder takes in compressed bytes while producing output for a read. A slow upstream therefore slows the remote sender.
-- Consumed bytes accumulate, and a WINDOW\_UPDATE goes out once at least half of a window has been consumed. Updates are coalesced into at most one frame per stream per write-loop pass.
+- Consumed bytes accumulate, and a WINDOW\_UPDATE goes out once at least half of a window has been consumed, or sooner when the peer holds less than a quarter of the window. Without the second rule, credit reclaim could refund exactly a quarter and leave the peer waiting on credit the receiver already has. Updates are coalesced into at most one frame per stream per write-loop pass.
 - If the application drops a body before its end:
   - The library discards the buffered bytes and refunds their connection credit at once.
   - On the initiator side (a dropped response body), it sends RST\_STREAM (`CANCEL`) unless `END_STREAM` was already received.
@@ -539,7 +540,7 @@ Many streams share one TCP connection. Without credit, one fast stream starves t
 - A stream is ready when it has a response head, informational head, or trailers to send, or has buffered body bytes and credit in both windows.
 - Each turn, a stream sends at most `min(MAX_FRAME_SIZE, stream credit, connection credit)` bytes from its send buffer, so no stream monopolizes the connection.
 - The transport write buffer has a high-water mark (`write_buffer_limit`, default 64 KiB). When it is full, the writer stops building frames. Send buffers then fill and pumps stop polling application bodies, which gives backpressure in the other direction.
-- **Credit stall.** A stream that has had buffered data but zero stream-level credit for `credit_stall_timeout` (default 5 minutes) is reset with `CANCEL`. This releases a concurrency slot that a peer that never reads would otherwise hold forever.
+- **Credit stall.** A stream that has had buffered data but no credit to send it, at the stream or the connection level, for `credit_stall_timeout` (default 5 minutes) is reset with `CANCEL`. This releases a concurrency slot that a peer that never grants credit would otherwise hold forever.
 - The reader task never waits on the writer or on the application. Inbound data is bounded by the windows, inbound heads by the accept queue, and control replies by a bounded queue (section 10).
 - v1 has no priorities or weights. The scheduler sits behind an internal trait so weights can be added later without a wire change.
 
@@ -559,7 +560,7 @@ For high-throughput deployments, 65,536 for `max_frame_size` and `max_head_size`
 
 ## 9. Rust API
 
-The API mirrors hyper and h2: a driver future you spawn, a clonable handle for sending, and a stream of inbound requests. This is a sketch of the public surface in `weft-core`, to be refined while implementing.
+The API mirrors hyper and h2: a driver future you spawn, a clonable handle for sending, and a stream of inbound requests. This is a sketch of the public surface in `weftmux-core`, to be refined while implementing.
 
 ```rust
 // ---- setup ----------------------------------------------------------
@@ -616,7 +617,7 @@ impl Incoming {
 // (also implements futures_core::Stream)
 
 pub struct Inbound {
-    /// Tunnel requests carry `weft_core::ext::Protocol` in their extensions
+    /// Tunnel requests carry `weftmux_core::ext::Protocol` in their extensions
     /// (the Upgrade token), and CONNECT requests have method CONNECT.
     pub request: http::Request<RecvBody>,
     pub responder: Responder,
@@ -714,7 +715,7 @@ A refused stream can arrive after the pump has already sent part of the body, be
 **Usage: server side (public reverse proxy)**
 
 ```rust
-let (handle, _incoming, conn) = weft_core::handshake(tcp, Role::Server, cfg).await?;
+let (handle, _incoming, conn) = weftmux_core::handshake(tcp, Role::Server, cfg).await?;
 tokio::spawn(conn);
 registry.insert(route_key, handle.clone());   // routing is the caller's job
 // When handle.draining() resolves, stop routing new work here once a replacement registers.
@@ -751,7 +752,7 @@ async fn edge(req: Request<hyper::body::Incoming>) -> Result<Response<BoxBody>, 
 
 ```rust
 let tcp = TcpStream::connect(addr).await?;
-let (_handle, mut incoming, conn) = weft_core::handshake(tcp, Role::Client, cfg).await?;
+let (_handle, mut incoming, conn) = weftmux_core::handshake(tcp, Role::Client, cfg).await?;
 tokio::spawn(conn);
 
 while let Some(inbound) = incoming.next().await {
@@ -762,9 +763,9 @@ while let Some(inbound) = incoming.next().await {
     let upstream = upstream.clone();
     tokio::spawn(async move {
         if responder.is_tunnel() {
-            // weft-hyper: send the upgrade upstream, accept_tunnel with its 101,
+            // weftmux-hyper: send the upgrade upstream, accept_tunnel with its 101,
             // then copy bytes both ways between the Tunnel and hyper's Upgraded.
-            return weft_hyper::proxy_tunnel(request, responder, &upstream).await;
+            return weftmux_hyper::proxy_tunnel(request, responder, &upstream).await;
         }
         let response = match upstream.call(request).await {
             Ok(response) => response.map(|body| body.map_err(BoxError::from).boxed()),
@@ -781,11 +782,11 @@ while let Some(inbound) = incoming.next().await {
 - Outgoing bodies are pulled by pump tasks that poll only when their send buffer has room. A slow body producer cannot stall the driver, and a CPU-heavy one does not run on it.
 - Cancellation: dropping the `send_request` future before the head is written leaves no trace: no stream ID is used and nothing is HPACK-encoded. After that, it sends RST\_STREAM (`CANCEL`). Dropping a `RecvBody` follows the rules in section 8.
 - If the `Connection` is dropped, the transport closes and every handle returns an error.
-- `weft-proto` and `weft-core` use `#![forbid(unsafe_code)]`. `weft-proto` also denies `unwrap`, `expect`, and unchecked indexing in the decode path through clippy lints, since all input there is untrusted. The `zstd` crate wraps C code; the body-decoder fuzz target covers it.
-- Features in `weft-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
-- `weft-hyper` adds `impl tower::Service<Request<B>> for Handle`, a helper that serves an `Incoming` with any `tower::Service`, and `proxy_tunnel` helpers for both edges.
+- `weftmux-proto` and `weftmux-core` use `#![forbid(unsafe_code)]`. `weftmux-proto` also denies `unwrap`, `expect`, and unchecked indexing in the decode path through clippy lints, since all input there is untrusted. The `zstd` crate wraps C code; the body-decoder fuzz target covers it.
+- Features in `weftmux-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
+- `weftmux-hyper` adds `Forwarder`, which implements both `tower::Service` and `hyper::service::Service`, forwards requests over one or more `Handle`s with the retry loop above, and turns Upgrade and CONNECT requests into tunnels joined to hyper's upgraded connection. It also adds `serve`, which answers an `Incoming` with any `tower::Service`, and `UpstreamProxy`, which proxies inbound requests, tunnels included, to an HTTP/1.1 upstream. (A newtype is needed because Rust's orphan rule forbids implementing `tower::Service` for `Handle` outside `weftmux-core`.)
 
-**Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, a connection window smaller than the stream window, or `max_head_size` above `max_frame_size - 16`.
+**Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, or a connection window smaller than the stream window. `max_head_size` may exceed `max_frame_size - 16`: the defaults are 16,384 for both, and a sender caps heads at `min(MAX_HEAD_SIZE, MAX_FRAME_SIZE - 16)` anyway (section 7).
 
 ## 10. Limits, security, and observability
 
@@ -796,9 +797,9 @@ Every input from the peer is untrusted. Each limit below has a default, a place 
 | Limit | Default | On violation |
 | --- | --- | --- |
 | Concurrent peer-initiated streams | 1,000 | RST\_STREAM `REFUSED_STREAM` |
-| Streams opened but not yet taken by the application (accept queue) | 256 | RST\_STREAM `REFUSED_STREAM` |
+| Streams opened but not yet taken by the application (accept queue) | 256; size it for request bursts, since a burst of heads can arrive in one read | RST\_STREAM `REFUSED_STREAM` |
 | Local requests waiting for a stream slot | 1,024, each for at most 10 s | `Error::Overloaded`, retryable; the edge answers 503 |
-| Bytes buffered across every connection in the process | `memory_budget`; off in `weft-core`, set by `weft-cluster` (below) | Credit and body polling slow down; a cluster node stops admitting clients |
+| Bytes buffered across every connection in the process | `memory_budget`; off in `weftmux-core`, set by `weftmux-cluster` (below) | Credit and body polling slow down; a cluster node stops admitting clients |
 | Decoded head or trailer size | 16,384 bytes | RST\_STREAM `HEAD_TOO_LARGE` |
 | Informational heads per stream | 16 | RST\_STREAM `ENHANCE_YOUR_CALM` |
 | Frame size | 16,384 bytes | GOAWAY `FRAME_SIZE_ERROR` |
@@ -807,41 +808,44 @@ Every input from the peer is untrusted. Each limit below has a default, a place 
 | Compressed halves decoded at once | 16 | RST\_STREAM `PROTOCOL_ERROR` |
 | Decompression ratio | 200, after a 1 MiB grace | RST\_STREAM `COMPRESSION_ERROR` |
 | Peer resets of streams the application has not yet accepted | 200 per 10 s | GOAWAY `ENHANCE_YOUR_CALM` |
-| Peer resets of accepted streams | More than 50% of peer-opened streams, measured over the last 1,000 | GOAWAY `ENHANCE_YOUR_CALM` |
-| Junk frames: unknown types, empty DATA without `END_STREAM`, frames discarded on closed streams | More than 10,000 per 10 s *and* more than useful frames in the same period | GOAWAY `ENHANCE_YOUR_CALM` |
-| Queued control-frame replies (PING acknowledgements, and so on) | 1,000 | GOAWAY `ENHANCE_YOUR_CALM` |
+| Peer resets of accepted streams | More than 50% of peer-opened streams, measured over the last 1,000 counted when they open, so long-lived streams still running count as healthy | GOAWAY `ENHANCE_YOUR_CALM` |
+| Junk frames: unknown types, empty DATA without `END_STREAM`, any frame absorbed on a closed stream (RST\_STREAM and WINDOW\_UPDATE included), PING acknowledgements of nothing sent | More than 10,000 per 10 s *and* more than useful frames in the same period | GOAWAY `ENHANCE_YOUR_CALM` |
+| Queued control-frame replies (PING acknowledgements, RST\_STREAM refusals, and so on) | 1,000 | GOAWAY `ENHANCE_YOUR_CALM` |
 | Client admissions per node (cluster) | 200 per second, bursts up to 1,000 | GOAWAY `ENHANCE_YOUR_CALM`; the client backs off |
 | Connections per client session per node (cluster) | The `connections` value in its placement entry, plus one during reconciliation | GOAWAY `ADMISSION_FAILED` |
-| Stream blocked on credit | 5 minutes | RST\_STREAM `CANCEL` |
+| Stream blocked on stream or connection credit | 5 minutes | RST\_STREAM `CANCEL` |
 | Unread body holding scarce connection credit | 30 s | RST\_STREAM `CANCEL` (credit reclaim, section 8) |
 | Stream idle (no frames either way) | Off; tunnels and long-polls are legitimately idle | RST\_STREAM `CANCEL` when enabled |
 
 The reset limits are separate on purpose. Browsers cancel requests all the time (navigation, aborted fetches), and a proxy forwards those cancellations as `CANCEL`, so a flat cap on resets would shut down healthy, busy connections. Resets of streams the application never accepted cost almost nothing to handle and are the signature of a rapid-reset attack, so they get a tight rate limit. Resets of accepted streams are judged by their share of all traffic instead. Both thresholds are configurable.
 
-**Memory budget per connection** (defaults, worst case; encoder and decoder sizes are estimates to confirm in the M3 benchmarks)
+**Memory budget per connection** (defaults, worst case). Measured in phase 4 by the security and memory tests (`weftmux-core` `tests/security.rs` and `tests/memory.rs`, which count the Rust heap) and by asking zstd for its context sizes (`weftmux-proto` `tests/zstd_contexts.rs`, zstd 1.6.0), since zstd allocates outside the Rust heap.
 
-| Item | Bound |
-| --- | --- |
-| Buffered inbound body bytes | Connection window: 16 MiB |
-| zstd decoder contexts | 16 × about 0.3 MiB ≈ 5 MiB, plus bodies that have ended but are not yet read, which credit reclaim bounds |
-| Heads waiting in the accept queue | 256 × 16 KiB = 4 MiB |
-| Outgoing body send buffers | `send_buffer_limit`: 16 MiB |
-| zstd encoder contexts | 16 × about 1 MiB ≈ 16 MiB |
-| HPACK tables, write buffer, per-stream state | 4 KiB × 2 + 64 KiB + 1,000 × about 1 KiB ≈ 1 MiB |
-| **Total** | **about 58 MiB** |
+| Item | Bound | Measured |
+| --- | --- | --- |
+| Buffered inbound body bytes | Connection window: 16 MiB | 16.4 MiB of heap for 15.5 MiB of unread uploads |
+| zstd decoder contexts | 16 × 0.6 MiB ≈ 9.5 MiB, plus bodies that have ended but are not yet read, which credit reclaim bounds | 0.59 MiB per context at window log 17 |
+| Heads waiting in the accept queue | 256 × 16 KiB × 1.3 ≈ 5.2 MiB | 4.6 MiB for 256 heads of 14.6 KiB counted size: decoded heads take about 1.3 times their counted size |
+| Outgoing body send buffers | `send_buffer_limit`: 16 MiB | 400 stalled responses stay under the cap (24.3 MiB in total, of which about 8.5 MiB is the applications' own chunks and stream state) |
+| zstd encoder contexts | 16 × 1.75 MiB ≈ 28 MiB | 1.62 MiB per context at level 3, window log 17 (1.20 MiB at window log 16, 0.93 MiB at level 1) |
+| HPACK tables, buffers, task, per-stream state | 113 KiB + 1,000 × 5.3 KiB ≈ 5.3 MiB | 113 KiB per idle connection; 5.2 KiB per open stream, including its request head and body channel |
+| **Total** | **about 80 MiB** | |
+
+The v0.4 estimates (about 58 MiB in total) were low on three lines: zstd contexts are larger than estimated (1.62 MiB, not 1 MiB, per encoder; 0.59 MiB, not 0.3 MiB, per decoder), and an open stream costs about 5 KiB, not 1 KiB. Lowering `body_window_log` and `max_body_window_log` to 16 brings the contexts to 1.20 MiB and 0.34 MiB, which saves about 10 MiB per connection at a small cost in compression ratio.
 
 A server holding many client connections should size `initial_connection_window`, `send_buffer_limit`, and the compression limits from this table.
 
 **Memory budget per process**
 
-A server cannot afford every connection's worst case at once: 1,000 client connections at the defaults above could pin about 58 GiB. A `MemoryBudget` handle, passed through `Config` and shared by every connection in the process, caps the total. It turns overload into backpressure instead of failures:
+A server cannot afford every connection's worst case at once: 1,000 client connections at the defaults above could pin about 80 GiB. A `MemoryBudget` handle, passed through `Config` and shared by every connection in the process, caps the total. It turns overload into backpressure instead of failures:
 
 - **Receive side.** Connection-level credit is granted out of the budget. Every connection may always hold 64 KiB of credit, so none can deadlock; beyond that, a WINDOW\_UPDATE on stream 0 goes out only while the budget has room. Under pressure, peers slow down instead of connections failing.
-- **Send side.** Send buffers, `ReplayBody` buffers, and zstd encoder contexts draw from the same budget. When it is exhausted, pumps stop polling application bodies, and a half that would have been compressed is sent uncompressed instead of waiting for an encoder.
+- **Send side.** Send buffers and zstd encoder contexts draw from the same budget. When it is exhausted, pumps stop polling application bodies, and a half that would have been compressed is sent uncompressed instead of waiting for an encoder. Like the 64 KiB receive floor, each connection may always buffer `stream_send_buffer` (64 KiB) of outgoing data outside the budget, so no connection deadlocks waiting for memory that others hold. `ReplayBody` buffers are not counted yet.
+- **Fairness.** One connection reserves at most a quarter of the budget for its receive window, so a single busy connection cannot take the memory every other connection needs to send.
 - **Decoder contexts** stay bounded per connection by `MAX_COMPRESSED_STREAMS`.
 - **Admission.** When usage stays above 90% for 10 s, a cluster node marks itself in gossip as not accepting clients, so placement moves new clients elsewhere, and it refuses new client connections with `ENHANCE_YOUR_CALM`. Clients already connected keep working. The node accepts clients again once usage falls below 80%.
 
-`weft-core` has no budget by default, so a single connection behaves as before. `weft-cluster` sets one by default: half the memory limit detected from the container (cgroup), or 4 GiB if none is found. It also uses smaller defaults on client connections: a 4 MiB connection window, a 4 MiB send buffer limit, and 8 compressed streams. That lowers the worst case per client connection from about 58 MiB to about 23 MiB.
+`weftmux-core` has no budget by default, so a single connection behaves as before. `weftmux-cluster` sets one by default: half the memory limit detected from the container (cgroup), or 4 GiB if none is found. It also uses smaller defaults on client connections: a 4 MiB connection window, a 4 MiB send buffer limit, and 8 compressed streams. That lowers the worst case per client connection from about 80 MiB to about 36 MiB.
 
 **Threats and mitigations**
 
@@ -874,7 +878,7 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
 **Observability**
 
 - **Tracing.** One span per connection (role) and one per stream (ID). Frame events at `debug` log the type, flags, length, and stream ID, never payloads or header values. Names on the sensitive-header list are never logged. GOAWAY debug text is escaped and truncated.
-- **Metrics hook.** `weft-core::metrics::Observer` is a trait with no-op defaults, so users can bridge to Prometheus or similar without a dependency. Callbacks cover:
+- **Metrics hook.** `weftmux-core::metrics::Observer` is a trait with no-op defaults, so users can bridge to Prometheus or similar without a dependency. Callbacks cover:
   - frames sent and received, by type;
   - body bytes before and after compression, per direction;
   - streams opened and closed, with outcome;
@@ -885,19 +889,19 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
   - active-stream gauge, encoder and decoder contexts in use, send-buffer bytes, and HPACK table size;
   - stream IDs remaining, and the start of draining;
   - requests waiting for a stream slot, `Overloaded` errors, and memory budget use, with time spent waiting on it.
-- **Trace context across hops.** Weft passes `traceparent` and `tracestate` through like any other header. `weft-cluster` opens a span for each forward hop and, when a tracer is configured, injects that span's context into the forwarded request, so the hop between nodes shows up in the trace.
-- **Cluster metrics** (`weft-cluster`):
+- **Trace context across hops.** Weft passes `traceparent` and `tracestate` through like any other header. `weftmux-cluster` opens a span for each forward hop and, when a tracer is configured, injects that span's context into the forwarded request, so the hop between nodes shows up in the trace.
+- **Cluster metrics** (`weftmux-cluster`):
   - forwards by outcome, retries after `REFUSED_STREAM`, and retries skipped because the body could not be replayed;
   - requests that ran out of deadline, by hop;
   - placement changes, and disagreements between the views clients receive;
   - landing connections not yet released, by age;
   - sessions displaced and revocations enforced;
   - peer links per node pair and their share of the stream limit in use;
-  - the age of the newest gossip update from each node, as a measure of directory staleness.
+  - the time since the directory last saw a change from each node, as a measure of directory staleness.
 
 ## 11. Clustering and client placement
 
-Several server instances, called nodes, can form a cluster. Each client instance keeps connections to several nodes, so losing one node never cuts it off. A node that receives a request for a client it has no connection to forwards the request to a node that has one. All of this is optional and lives in the `weft-cluster` crate. On the wire it adds one exchange, admission (HELLO, then PLACEMENT), on connections from clients. Connections between nodes skip it.
+Several server instances, called nodes, can form a cluster. Each client instance keeps connections to several nodes, so losing one node never cuts it off. A node that receives a request for a client it has no connection to forwards the request to a node that has one. All of this is optional and lives in the `weftmux-cluster` crate. On the wire it adds one exchange, admission (HELLO, then PLACEMENT), on connections from clients. Connections between nodes skip it.
 
 ```text
  First connection, through the load balancer:
@@ -993,8 +997,10 @@ Nodes send a fresh PLACEMENT on stream 0 whenever P changes (a node joins, leave
 - After its first PLACEMENT, it dials every listed node in parallel, each after a small random delay, and presents the join token. Each of those connections also goes through admission and returns the same P, minus that node.
 - The pool is usable as soon as one connection is admitted.
 - PLACEMENT carries no clock time, because node clocks differ. The client applies its first PLACEMENT at once. After that, it adopts a new `view_id` when two of its connections have reported it, or when one connection has reported it unchanged for `placement_dwell` (default 30 s). One node with a stale or early view therefore cannot move the client on its own.
-- It changes its set of nodes at most once per `placement_dwell`, except to replace a connection that failed.
-- Changes are make-before-break: dial new nodes first, then gracefully close connections to nodes no longer in P. The client never closes its last admitted connection.
+- It changes its set of nodes at most once per `placement_dwell`, except to replace a connection that failed, or when no connection reports the adopted view any more: a dead view is replaced at once by the one the connections agree on.
+- Changes are make-before-break: the client dials new nodes first, and each node that its own view no longer places releases its connection by the landing rule above, once the client is admitted on `min(2, |P|)` nodes of P. The client closes a connection itself only to stay within `max_connections`, and never its last one. A node whose view still places it, because that view is stale or across a partition, keeps serving the client until views agree.
+- A node that admits the client and releases it at once is not dialed again until a backoff passes, so a client with a stale view does not loop.
+- The pool learns which node each connection reaches: a direct address names its node, and a connection through the bootstrap address reaches the one placed node its PLACEMENT leaves out. It closes extra connections to one node beyond the `connections` asked for.
 - A failed node is redialed with exponential backoff and full jitter (1 s to 60 s) until a newer PLACEMENT drops it.
 - If every connection is lost, the client dials its cached direct addresses and the bootstrap address in parallel, and the first admitted connection wins.
 - The total never exceeds the client's `max_connections` (default 8).
@@ -1003,7 +1009,7 @@ Nodes send a fresh PLACEMENT on stream 0 whenever P changes (a node joins, leave
 
 A join token lets a node admit a client's further connections with a cheap check instead of repeating full authentication. That matters most when a node fails and all of its clients reconnect at once.
 
-- The token is an expiry time plus an HMAC-SHA256, over the client ID, session ID, and expiry, under a key shared by all nodes. Any node can verify it without shared state.
+- The token is an expiry time and the time the session was first admitted anywhere, plus an HMAC-SHA256 over both and the client ID and session ID, under a key shared by all nodes. Any node can verify it without shared state.
 - Lifetime is 10 minutes by default, and each PLACEMENT carries a fresh token. Nodes accept a token up to `token_skew` (default 30 s) past its expiry, to allow for clock differences between nodes.
 - Nodes accept tokens under the current and the previous key, so the key can be rotated without disruption.
 - A token is bound to one client session. If the client connected with a certificate, the HMAC also covers a SHA-256 hash of that certificate, and the token is accepted only over a connection that presents the same certificate. A stolen token is then useless without the client's private key. TLS is still required on every connection.
@@ -1022,25 +1028,25 @@ Join tokens are stateless and admitted connections live for hours, so revoking a
 
 A client ID names one client instance. A misconfigured deployment, or an old process that is still alive, can produce two live sessions with the same client ID. Without a rule, they would silently split traffic and look like one instance.
 
-- When the directory shows two live sessions for one client ID, the session first admitted most recently wins. Ties are broken by the larger session ID. Every node compares the same directory values, so they all pick the same winner.
+- When the directory shows two live sessions for one client ID, the session first admitted most recently wins. Ties are broken by the larger session ID. The first-admission time is stamped once, by the node that admits the session first, and travels in its join tokens, so every node that admits the session publishes the same value. Any two nodes that see both sessions therefore pick the same winner, even before gossip converges.
 - Nodes holding the other session's connections close them with two-phase GOAWAY `SESSION_DISPLACED`, so in-flight streams finish. The displaced session goes on the revocation list, so it cannot come back and displace the winner in turn.
 - A client pool that is displaced does not reconnect. It reports `PoolError::Displaced` to the application. If it was a stale process, nothing is lost; if two live processes share an ID, the operator sees it.
 - `duplicate_client_ids: Allow` turns this off, for deployments that share a client ID on purpose.
 
 **Directory and forwarding**
 
-- Each node publishes through gossip the client sessions it holds, the routes they serve, and a load summary. Rust crates to evaluate are `chitchat` and `foca`. Membership sits behind a trait, so Kubernetes endpoints or etcd can replace gossip.
+- Each node publishes through gossip the client sessions it holds, counting only connections that can still take requests, the routes they serve, the route's `request_timeout`, and a load summary. A session with no usable connection left is withdrawn. Membership is `chitchat` (D33) behind a trait, so Kubernetes endpoints or etcd can replace gossip.
 - Placement is deterministic, so a node can work out which nodes should hold a client even before gossip catches up.
 - **Choosing a holder.** A request for route R goes to one of the client sessions serving R, chosen by "power of two choices": pick two holders at random and use the one with fewer streams in flight. Local connections are counted exactly. For a holder on another node, the node uses the in-flight count from that node's gossip load summary, plus what it has forwarded there since. A local holder wins ties, and keeps winning unless it has more than `local_slack` (default 25%) more streams in flight than the other choice. Most requests therefore still avoid a hop, but a client instance that holds more connections than its peers does not get more traffic for it.
 - If a local connection cannot take the request (its peer's stream limit is reached and the request fails with `Overloaded`), the node forwards the request instead. That counts as one attempt.
-- Forwarded requests carry an internal `weft-hop` header naming the first node. A node never forwards a request that already has one. If it no longer holds R, it refuses the stream with `REFUSED_STREAM`, which is retryable, and the first node tries the next holder. After `forward_attempts` (default 2) the first node answers 502, or 503 if every attempt was `Overloaded`.
+- Forwarded requests carry an internal `weft-hop` header naming the first node, and `weft-route` naming the route it chose the holder for. A node never forwards a request that already has `weft-hop`. If it no longer holds R, it refuses the stream with `REFUSED_STREAM`, which is retryable, and the first node tries the next holder, skipping that node's other holders of R. Holders on a draining node are chosen only when no other holder serves R. After `forward_attempts` (default 2) the first node answers 502, or 503 if every attempt was `Overloaded`.
 - **Replay.** Before forwarding, the first node wraps the body in a `ReplayBody` that keeps up to `replay_buffer` (default 64 KiB). A refused forward is retried only if its body can be replayed; otherwise the first node answers 502. No request is ever sent twice to a peer that may have acted on it.
-- **Deadlines.** The first node gives each request a deadline: `request_timeout` (default 60 s, which a route can override through the `Admit` hook's `Admission`), or a shorter one the edge supplies.
+- **Deadlines.** The first node gives each request a deadline: `request_timeout` (default 60 s, which a route can override through the `Admit` hook's `Admission`, published in the directory so a first node without a local holder knows it), or a shorter one the edge supplies. A failure seen once the deadline has passed counts as the deadline.
   - The deadline covers the time until the response head arrives. After that, the body streams under the normal flow-control and stall rules, so long downloads and server-sent events are not cut.
   - Forwarded requests carry the remaining time in an internal `weft-deadline` header, in milliseconds. It is a duration, not a clock time, so node clocks do not matter. Each hop subtracts the time it spent.
   - No hop queues, forwards, or retries a request whose deadline has passed. When the deadline passes while waiting for a response head, the node resets the stream toward the client with `CANCEL` and answers 504.
   - For tunnels, the deadline covers only the wait for the tunnel to be accepted.
-- The edge strips `weft-hop` and `weft-deadline` from every browser request, and nodes accept them only on peer links. The holder removes both before it sends the request to the client.
+- The edge strips `weft-hop`, `weft-deadline`, and `weft-route` from every browser request, and nodes accept them only on peer links. The holder removes them before it sends the request to the client.
 - Tunnels are forwarded the same way: the first node opens a tunnel to the holder, which opens one to the client, and bytes are relayed.
 - Requests are never forwarded through a message queue. Bodies must stream, tunnels need a live byte stream, backpressure must reach the sender, and a queue's redelivery could run a non-idempotent request twice. A message bus is fine for control-plane events, if you already run one.
 
@@ -1093,19 +1099,21 @@ A client ID names one client instance. A misconfigured deployment, or an old pro
 | Two live sessions with one client ID | Displace the older | `duplicate_client_ids` |
 | Memory budget per node | Half the container's memory limit, or 4 GiB | `memory_budget` |
 
-**API sketch (`weft-cluster`)**
+**API sketch (`weftmux-cluster`)**
 
 ```rust
 // ---- node (server side) ----------------------------------------------
-let node = weft_cluster::Node::builder()
-    .node_id("edge-3")
+let mut gossip = GossipConfig::new("edge-3", "10.0.1.13:7946".parse()?);
+gossip.seeds = vec!["10.0.1.11:7946".into(), "10.0.2.12:7946".into()];
+let node = weftmux_cluster::Node::builder("edge-3")
     .zone("eu-west-1b")
     .client_address("edge-3.example.net:7443", "edge-3.example.net") // sent in PLACEMENT
-    .peer_listener(peer_listener, peer_tls)          // internal port, cluster mTLS
-    .seeds(["10.0.1.11:7946", "10.0.2.12:7946"])     // gossip seeds
+    .peer_address("10.0.1.13:7444")                  // internal port, cluster mTLS
+    .membership(ChitchatMembership::start(gossip).await?)
+    .peer_dialer(|node_id, address| dial_mtls(node_id, address))
     .cluster_key(key)                                // signs join tokens
     .admit(MyAdmit)                                  // checks identity, returns routes
-    .start().await?;
+    .start()?;
 
 loop {                                               // public client listener
     let (tcp, _) = client_listener.accept().await?;
@@ -1113,9 +1121,12 @@ loop {                                               // public client listener
     let tls = client_tls.clone();
     tokio::spawn(async move {
         let io = tls.accept(tcp).await?;
-        node.serve_client(io).await                  // handshake, admission, registration
+        let identity = TransportIdentity::verified(cert_name(&io), Some(cert_der(&io)));
+        node.serve_client(io, identity).await        // handshake, admission, registration
     });
 }
+// The peer listener is the same, with node.serve_peer(io, identity), where
+// identity names the dialing node as the cluster CA verified it.
 
 // In the browser-facing service: use a local connection, or forward to a node that has one.
 let response = node.send_request(&route_key, req).await?;
@@ -1133,7 +1144,7 @@ pub struct Admission {
 node.revoke(Revocation::client("orders-svc/7"), "credentials rotated").await?;
 
 // ---- client side -------------------------------------------------------
-let pool = weft_cluster::ClientPool::builder()
+let pool = weftmux_cluster::ClientPool::builder()
     .client_id("orders-svc/7")
     .bootstrap("edge.example.net:7443")
     .dial(|addr, tls_name| async move { /* TCP + TLS with your credentials */ })
@@ -1183,16 +1194,16 @@ The order below is the build order. M2 and M3 are independent and can run in par
 | # | Milestone | Scope | Done when |
 | --- | --- | --- | --- |
 | M0 | Foundations | Workspace, CI, lint config, normative rules extracted into `spec/WEFT-1.md` with rule IDs, `spec/vectors/` created | CI is green on empty crates |
-| M1 | Frame codec (`weft-proto`) | Frame header, all frame types, per-type length checks, SETTINGS, error codes, incremental decoder | Every hex vector in section 4 passes; round-trip property tests pass; frame fuzz target runs 10 minutes clean |
+| M1 | Frame codec (`weftmux-proto`) | Frame header, all frame types, per-type length checks, SETTINGS, error codes, incremental decoder | Every hex vector in section 4 passes; round-trip property tests pass; frame fuzz target runs 10 minutes clean |
 | M2 | Head codec and HTTP mapping | HPACK with sensitive-field rules, pseudo-headers, validation, hop-by-hop rules, head-size accounting | RFC 7541 vectors pass; head round-trip and rejection properties pass; oversize heads and trailers behave as section 7 says |
 | M3 | Body codec | One zstd frame per half, arbitrary slicing, lazy chunked decoding, window, ratio, and truncation checks, compression policy | Round-trip with random chunk sizes and slicing passes; bomb and truncation tests hit their limits; per-context memory measured |
-| M4 | Pure state machine and flow control | Half grammars, stream states, closed-stream rules, early-response logic, wire-byte windows with refunds, credit reclaim, scheduler logic, abuse counters, all in `weft-proto` | Model-based tests (including crossing frames) and flow-control conservation tests pass |
-| M5 | Driver (`weft-core`) | Handshake with SETTINGS wait, reader and writer, body pumps, `Handle`, `Incoming`, `Responder`, `RecvBody`, keepalive, write-stall timeout, two-phase GOAWAY, retirement, cancellation, bounded pending-open queue, `SendError` and `ReplayBody`, `MemoryBudget` | 1,000 concurrent streams on loopback; `ChaosIo` tests pass; the stream table and buffers are empty after every test |
+| M4 | Pure state machine and flow control | Half grammars, stream states, closed-stream rules, early-response logic, wire-byte windows with refunds, credit reclaim, scheduler logic, abuse counters, all in `weftmux-proto` | Model-based tests (including crossing frames) and flow-control conservation tests pass |
+| M5 | Driver (`weftmux-core`) | Handshake with SETTINGS wait, reader and writer, body pumps, `Handle`, `Incoming`, `Responder`, `RecvBody`, keepalive, write-stall timeout, two-phase GOAWAY, retirement, cancellation, bounded pending-open queue, `SendError` and `ReplayBody`, `MemoryBudget` | 1,000 concurrent streams on loopback; `ChaosIo` tests pass; the stream table and buffers are empty after every test |
 | M6 | Full HTTP surface | Trailers, informational responses, early responses, `Content-Length` checks on both sides, error mapping | Interop cases pass for trailers, 100 and 103, HEAD, 204, and early 413 |
 | M7 | Tunnels | `open_tunnel`, `accept_tunnel`, Upgrade and CONNECT, half-close | WebSocket echo works through a tunnel; half-close tests pass |
-| M8 | Adapters and examples (`weft-hyper`) | `tower::Service` glue, tunnel proxy helpers, `reverse_server` and `tunnel_client` examples | Examples run end to end with `curl` and a browser |
+| M8 | Adapters and examples (`weftmux-hyper`) | `tower::Service` glue, tunnel proxy helpers, `reverse_server` and `tunnel_client` examples | Examples run end to end with `curl` and a browser |
 | M9 | Hardening and 0.1.0 | Long fuzz runs, security tests, memory-budget check, benchmark baseline, docs | The release bar in section 12 is met |
-| M10 | Cluster (`weft-cluster`) | Admission frames, placement with view digests and versioned algorithms, client pool, join tokens, revocation, duplicate-ID handling, gossip directory, peer links with their own profile, forwarding with replay, deadlines, and two-choice routing, `cluster_node` and `cluster_client` examples | A 5-node test cluster survives killing or draining any node with no client losing connectivity; forwarding retries pass; a reconnect storm stays within admission limits; clients do not re-authenticate during membership changes |
+| M10 | Cluster (`weftmux-cluster`) | Admission frames, placement with view digests and versioned algorithms, client pool, join tokens, revocation, duplicate-ID handling, gossip directory, peer links with their own profile, forwarding with replay, deadlines, and two-choice routing, `cluster_node` and `cluster_client` examples | A 5-node test cluster survives killing or draining any node with no client losing connectivity; forwarding retries pass; a reconnect storm stays within admission limits; clients do not re-authenticate during membership changes |
 
 **Suggested first steps.** Create the workspace and CI (M0). Then write the frame codec against the hex vectors in section 4 (M1), because every later layer depends on it and its tests are the cheapest to get right.
 
@@ -1205,7 +1216,7 @@ Each decision below is a proposal. Change any of them before implementation star
 | D1 | HPACK for heads | Built for headers, supports never-indexed fields, widely implemented | Stateless zstd with a trained dictionary decodes each head independently and simplifies concurrency, but is weaker against size side channels inside one head. Revisit if the in-order decode rule limits throughput. |
 | D2 | zstd only for bodies in v1 | Good ratio and speed, and it supports flushing | Codec IDs leave room for deflate and brotli. Add them if a peer needs them. |
 | D3 | Symmetric roles, odd and even stream IDs | One library serves both sides, and either side can send requests | If only server-to-client requests are ever needed, the client half of `Handle` can be dropped from the public API. |
-| D4 | tokio only in `weft-core`; `weft-proto` is runtime-free | Keeps v1 small while leaving room for other runtimes | Add a runtime abstraction only if users ask. |
+| D4 | tokio only in `weftmux-core`; `weftmux-proto` is runtime-free | Keeps v1 small while leaving room for other runtimes | Add a runtime abstraction only if users ask. |
 | D5 | No authentication inside the library | Deployments differ: mTLS, tokens, private network | Add an optional in-band AUTH frame if users need it. |
 | D6 | SETTINGS fixed for the life of a connection, and no streams until the peer's SETTINGS arrive | No acknowledgement handshake, no table-resize or window races; costs at most one one-way delay per connection | Revisit if long-lived connections need retuning; that would need a SETTINGS ACK. |
 | D7 | Heads always fit in one frame; no CONTINUATION | Removes a frame type and a class of interleaving bugs; the size accounting and the no-longer-Huffman rule guarantee the fit | None planned. |
@@ -1234,6 +1245,8 @@ Each decision below is a proposal. Change any of them before implementation star
 | D30 | A process-wide memory budget from which connection credit is granted | Overload becomes backpressure, not failure, and a node's memory is bounded no matter how many clients connect | Per-connection limits only. Rejected: 1,000 connections × 58 MiB. |
 | D31 | Peer links have their own settings profile, up to 4 links per node pair, replaced make-before-break | One link no longer caps forwarding at 1,000 streams between two nodes | A separate transport for forwarding. Rejected: a second protocol. |
 | D32 | Revocation list in gossip; the newer of two sessions with one client ID displaces the older | Revocation takes effect in seconds without a shared store; duplicate IDs surface as an error instead of silent traffic splitting | Short token lifetimes alone. Rejected: admitted connections outlive tokens. |
+| D33 | Membership with `chitchat`, behind the `Membership` trait, with an in-process simulated network for tests | `chitchat` replicates each node's key-value state by anti-entropy and detects failures, which is the directory's whole need; it is MIT-licensed, ships an in-memory transport, and already uses our zstd. `foca` is MPL-2.0, outside the license policy, and only tracks membership, so the directory would need its own dissemination | `foca` with its own broadcasts, or etcd, if gossip's convergence time or state size becomes the limit (D23) |
+| D34 | Nodes release client connections; a client closes one only to stay within `max_connections` | Only a node's own view decides whether it is in a client's placement, so a client never hangs up on the far side of a partition or on a node its stale view left out; the landing rule already makes releases make-before-break | The client closes connections its adopted view leaves out (v0.4). Rejected after the partition and drain tests: one side's view cut clients off from the other side |
 
 **Open questions for you**
 
@@ -1242,7 +1255,7 @@ Each decision below is a proposal. Change any of them before implementation star
 3. How many concurrent streams (including long-lived WebSockets and server-sent events) and how much throughput do you expect on one connection? That decides `max_concurrent_streams`, the window defaults, and the memory budget in section 10.
 4. What request rate do you expect per connection? At 10,000 requests per second, stream IDs last about 30 hours (D16).
 5. Will Weft run directly over TLS, or behind an existing TLS terminator? This affects keepalive defaults and where authentication lives.
-6. Which license, and are the crate names `weft-proto`, `weft-core`, `weft-hyper`, and `weft-cluster` free on crates.io? Check before the first publish.
+6. Which license? MIT OR Apache-2.0 until decided. Crate names are settled (1 December 2026): `weft-core` and `weft` belonged to unrelated crates, so the family is `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, and `weftmux-cluster`, all free on crates.io then, as was `weftmux` itself. The protocol keeps the name `WEFT/1`.
 7. How many nodes, zones, and routes (tenants) do you expect? This decides between gossip and a store for the directory (D23), and whether a full mesh of peer links is acceptable.
 8. Can clients reach each node's direct address, or only the load balancer? If only the load balancer, each node needs its own hostname on it, for example routed by SNI.
 9. Is a `pool_size` of 3, one node per zone in a three-zone region, the right default?
@@ -1261,6 +1274,64 @@ Each decision below is a proposal. Change any of them before implementation star
 
 ## 15. Changes
 
+**v0.4.6: found by CI**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Duplicate client IDs | Each node published the time it admitted a session, and the winner was the session with the latest earliest time | The first-admission time is stamped once and carried in the join token, so every node publishes the same value (section 11, W-CLU-05, W-CLU-08) | Two sessions admitted in the same millisecond, seen through different partial views, made nodes pick different winners, and both sessions were displaced |
+
+**v0.4.5: crate names**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Crate names | `weft-proto`, `weft-core`, `weft-hyper`, `weft-cluster` | `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`; the protocol stays `WEFT/1`, and so do its preface, header names, and token and placement domains (open question 6) | `weft-core` and `weft` are other projects' crates, and packaging the adapter resolved `weft-core` to one of them |
+
+**v0.4.4: findings from implementing the cluster (phase 5)**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Admission API | Unspecified | `weftmux_core::admission`: `connect` sends HELLO with the SETTINGS and resolves on PLACEMENT; `accept` reads HELLO inside the handshake and returns a pending admission that the node admits or refuses (section 11, W-ADM-03 to 06) | The node's driver must not start, and nothing may be read after HELLO, until the `Admit` hook decides |
+| Forwarding headers | `weft-hop`, `weft-deadline` | Also `weft-route`, stripped and accepted like the others (section 11, W-CLU-09) | The holder must know which route the first node chose it for |
+| Route timeouts | The `Admission` override was known only to the holder | Published with the session in the directory (section 11) | A first node without a local holder used the 60 s default; found by the deadline test |
+| Releasing connections | The client closed connections its adopted view left out | Nodes release them; the client closes one only for `max_connections` (D34) | In the partition test the client hung up on one side; in the drain test a client fell to one connection |
+| Agreement rule | The rate limit always applied | A view no connection reports any more is replaced at once (section 11, W-CLU-12) | After a node restarted, the rate limit held a dead view, and the client looped on a node that kept releasing it |
+| Bootstrap connection | Its node was unknown | The pool works it out from placements and remembers it, and closes duplicate connections to one node (section 11) | A view change made the pool dial the bootstrap node directly a second time |
+| Directory entries | All connections counted while a node released them | Only usable ones; a refusing node is skipped for the rest of the request; draining nodes are used last (section 11) | Requests failed while a node drained |
+| Peer-link API | `peer_listener(listener, tls)` on the builder | `Node::serve_peer(io, identity)`, with the identity the TLS layer verified, and a `peer_dialer` (section 11 API sketch) | TLS stays the caller's, as on the client port |
+| Membership | `chitchat` or `foca`, to evaluate | `chitchat` (D33) | `foca`'s license is outside the policy, and it does not replicate state |
+| Staleness metric | Age of the newest gossip update | Time since the directory last saw a change from each node (section 10) | Gossip libraries do not expose heartbeat ages uniformly |
+
+**v0.4.3: findings from hardening (phase 4)**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Junk frames | RST\_STREAM and WINDOW\_UPDATE on closed streams were ignored without counting; any PING acknowledgement counted as useful | Both count as junk, and so does an acknowledgement of a PING this side never sent (section 10, W-ABUSE-03) | A flood of them tripped no limit |
+| Control replies | Only PING acknowledgements were capped | RST\_STREAM replies the peer provokes, such as refusals, share the 1,000-reply cap (section 10, W-ABUSE-04) | A peer could open refused streams without reading and grow the reply queue until the write-stall timeout |
+| Credit stall | Only streams without stream credit were timed | Streams waiting for connection credit are timed too (sections 8 and 10, W-FLOW-07) | A peer that granted stream credit but never connection credit held its streams forever |
+| Accepted-reset share | Each stream counted when it finished | Each stream counts when it opens, and is marked if the peer resets it after acceptance (section 10, W-ABUSE-02) | Cancellations were counted before the completions that offset them, so normal navigation away from long-lived streams (event streams, long polls) looked like an attack |
+| Received DATA | Payloads were slices of the read buffer | A payload handed to the application is copied out | An unread slice pinned a whole read-buffer block: 15.5 MiB of unread uploads held 30 MiB of heap |
+| HPACK strings | Huffman-decoded values kept the decoder's spare capacity | Trimmed to size | Queued heads held about 1.6 times their size; now about 1.3 |
+| Memory budget | Estimated: 58 MiB per connection, 1 MiB per zstd encoder | Measured: about 80 MiB, 1.62 MiB per encoder, 0.59 MiB per decoder, 5.2 KiB per stream; the budget charges 1.75 MiB per encoder (section 10) | The estimates were never measured before |
+| Crate names | Assumed free | `weft-core` and `weft` are taken on crates.io (open question 6) | Checked before the first release |
+
+**v0.4.2: findings from implementing phase 3**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Adapter API | `impl tower::Service for Handle` in `weftmux-hyper` | `Forwarder`, a newtype implementing `tower::Service` and `hyper::service::Service` (section 9) | Rust's orphan rule forbids the original |
+| Rejected tunnels | How the initiator's half ends was unspecified | The initiator sends an empty DATA with `END_STREAM`; the responder discards the half (section 6) | Tunnel requests never carry `END_STREAM`, so without a rule the stream could never close |
+| Informational responses | Sent, but no way to receive them | `ext::OnInformational` callback in request extensions (section 6) | The requester had no API for 1xx |
+| HTTP/1.1 trailers | Assumed to pass through | Need `TE: trailers` on the request and a `Trailer` header on the response (fidelity policy, section 6) | Found by the interop suite: hyper sends only declared trailers |
+
+**v0.4.1: findings from implementing phase 2**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Handshake | Unspecified whether a peer reads while writing its preface and SETTINGS | It keeps reading until its own bytes are out (section 3) | Two peers that wrote first could block each other on small transport buffers; found by the 1-byte-pipe chaos tests |
+| WINDOW\_UPDATE timing | Once half a window is pending | Also when the peer holds less than a quarter (section 8) | Credit reclaim refunded exactly a quarter, below the half-window threshold, and the connection stalled |
+| Memory budget, send side | Pumps waited on the budget | 64 KiB per connection outside the budget, and a quarter-of-budget cap on any one connection's receive reservation (section 10) | One connection's receive reservation could take the whole budget and stop every pump |
+| Config validation | `max_head_size` above `max_frame_size - 16` rejected | Allowed (section 9) | The defaults (16,384 for both) failed their own check; senders cap heads anyway |
+
 **v0.4: second review**
 
 | Area | v0.3 | v0.4 | Why |
@@ -1272,7 +1343,7 @@ Each decision below is a proposal. Change any of them before implementation star
 | Admission during membership changes | A node outside its own view of a client's placement refused it | It admits the client as a landing connection with `RELEASE` (section 11, D28) | Every membership change sent clients back to full authentication |
 | Routing | Local connection always first | Power of two choices with a local bias; fall back to forwarding when the local connection is overloaded (section 11, D29) | Load followed how many connections each instance held |
 | Peer links | One link per pair with client-connection limits, redialed with backoff | Own profile (10,000 streams, larger windows), up to 4 per pair, replaced make-before-break (section 11, D31) | About 1,000 forwarded WebSockets between two nodes blocked every other forward |
-| Memory | Budget per connection only | Process-wide `MemoryBudget`; credit granted from it; smaller client-connection defaults in `weft-cluster` (section 10, D30) | 1,000 client connections could pin about 58 GiB |
+| Memory | Budget per connection only | Process-wide `MemoryBudget`; credit granted from it; smaller client-connection defaults in `weftmux-cluster` (section 10, D30) | 1,000 client connections could pin about 58 GiB |
 | Revocation | None; tokens and connections outlived revoked credentials | Gossiped revocation list; tokens bound to the client certificate; optional re-validation (sections 10, 11, D32) | A revoked client kept serving for hours |
 | Duplicate client IDs | Undefined | The newer session displaces the older with new error code 14, `SESSION_DISPLACED` (sections 5, 11, D32) | Two processes with one ID silently split traffic |
 | Join token expiry | Exact | Allows `token_skew` of 30 s (section 11) | Node clocks differ |
@@ -1287,7 +1358,7 @@ Each decision below is a proposal. Change any of them before implementation star
 | Placement | Each client gets the direct addresses of other nodes, chosen deterministically and spread across zones; the list never includes the node sending it | 11 |
 | Client pool | Follows its placement, changes connections make-before-break, and falls back to the bootstrap address | 11 |
 | Forwarding | Requests for clients held elsewhere go over peer links, with a `weft-hop` header and retry on `REFUSED_STREAM` | 11 |
-| Scope | Routing and reconnect stay outside `weft-core`, but the optional `weft-cluster` crate provides them | 1, 2 |
+| Scope | Routing and reconnect stay outside `weftmux-core`, but the optional `weftmux-cluster` crate provides them | 1, 2 |
 
 **v0.2: review fixes**
 

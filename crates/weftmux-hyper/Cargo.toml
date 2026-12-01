@@ -1,0 +1,32 @@
+[package]
+name = "weftmux-hyper"
+description = "hyper glue for Weft: forward browser requests over a Weft connection, and proxy inbound requests to an upstream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+weftmux-core = { workspace = true, features = ["zstd"] }
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+hyper = { version = "1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
+tokio = { workspace = true, features = ["net", "io-util", "rt", "macros"] }
+tower-service = "0.3"
+tracing.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+futures-core.workspace = true
+sha1_smol = "1"
+tokio = { workspace = true, features = ["full"] }
+
+[lints]
+workspace = true

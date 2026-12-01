@@ -1,0 +1,82 @@
+# Placement vectors (DESIGN.md section 11, "Placement"; W-CLU-00 to W-CLU-03).
+#
+# Each vector gives the candidates (`node <id> <zone> <capacity>`), the
+# client ID, the pool size, and the algorithm version, and expects the
+# placement in order and the view digest.
+#
+# Version 1:
+#   score(node) = capacity / -ln(u), where u = ((x >> 11) + 0.5) / 2^53 and
+#   x is the first 8 bytes, big-endian, of
+#   SHA-256("weft-placement/1\0" || len(client) || client || len(node) || node)
+#   (each len one byte). Higher scores rank first; ties break on node ID.
+#   Capacity 0 is never placed. The placement takes the best node of each
+#   zone in rank order until every zone is used, then continues in rank
+#   order, until it has `pool` nodes.
+#
+# The view digest is the first 8 bytes of
+#   SHA-256("weft-view/1\0" || version || for each candidate sorted by node
+#   ID: len(id) || id || len(zone) || zone || capacity as 4 bytes big-endian).
+
+[one-zone]
+version 1
+client orders-svc/7
+pool 3
+node n1 z1 1
+node n2 z1 1
+node n3 z1 1
+node n4 z1 1
+placement n3 n1 n4
+view 88cf68db3a2372f9
+
+[three-zones]
+version 1
+client orders-svc/7
+pool 3
+node a1 za 1
+node a2 za 1
+node b1 zb 1
+node b2 zb 1
+node c1 zc 1
+node c2 zc 1
+placement a2 c2 b1
+view 8c955256b15c8271
+
+[two-zones-pool-3]
+version 1
+client billing/1
+pool 3
+node a1 za 1
+node a2 za 1
+node a3 za 1
+node b1 zb 1
+placement b1 a1 a3
+view 9eef8e0e0c8a5f92
+
+[weighted]
+version 1
+client search/12
+pool 2
+node small z1 1
+node medium z1 2
+node large z2 4
+placement small large
+view 8031d63b77e0c001
+
+[fewer-than-pool]
+version 1
+client orders-svc/7
+pool 3
+node n1 z1 1
+node n2 z2 1
+placement n1 n2
+view 81845fce1b046bfe
+
+[zero-capacity-skipped]
+version 1
+client orders-svc/7
+pool 3
+node n1 z1 0
+node n2 z1 1
+node n3 z2 1
+placement n3 n2
+view d440302f80a2ff03

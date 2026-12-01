@@ -1,0 +1,42 @@
+[package]
+name = "weftmux-core"
+description = "The tokio driver for WEFT/1: HTTP over one multiplexed, compressed connection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+
+[dependencies]
+weftmux-proto.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+futures-core.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync", "time", "rt", "macros"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[features]
+default = ["zstd"]
+# Body compression with zstd.
+zstd = ["weftmux-proto/zstd"]
+
+[dev-dependencies]
+weftmux-proto = { workspace = true }
+http-body-util.workspace = true
+proptest.workspace = true
+peak_alloc.workspace = true
+criterion = { workspace = true, features = ["async_tokio"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
+
+[[bench]]
+name = "connection"
+harness = false
+
+[lints]
+workspace = true

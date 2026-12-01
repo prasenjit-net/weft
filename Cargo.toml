@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/weftmux-proto",
+    "crates/weftmux-core",
+    "crates/weftmux-hyper",
+    "crates/weftmux-cluster",
+    "crates/weftmux",
+]
+# cargo-fuzz builds `fuzz/` as its own workspace.
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/prasenjit-net/weft"
+keywords = ["http", "proxy", "tunnel", "multiplexing", "zstd"]
+categories = ["network-programming", "web-programming::http-server"]
+
+[workspace.dependencies]
+# The family's own crates. A release bumps these versions with
+# `workspace.package.version` above (RELEASING.md).
+weftmux-proto = { path = "crates/weftmux-proto", version = "0.1.0-alpha.1", default-features = false }
+weftmux-core = { path = "crates/weftmux-core", version = "0.1.0-alpha.1", default-features = false }
+weftmux-hyper = { path = "crates/weftmux-hyper", version = "0.1.0-alpha.1" }
+weftmux-cluster = { path = "crates/weftmux-cluster", version = "0.1.0-alpha.1", default-features = false }
+bytes = "1.10"
+http = "1.3"
+thiserror = "2"
+# Legacy zstd formats are off on purpose: a body must be one standard zstd frame.
+zstd = { version = "0.14", default-features = false, features = ["arrays"] }
+proptest = "1.6"
+http-body = "1"
+http-body-util = "0.1"
+futures-core = "0.3"
+tokio = "1.40"
+tokio-util = "0.7"
+tracing = "0.1"
+# weftmux-cluster: join tokens, placement hashing, randomness, and gossip.
+hmac = "0.13"
+sha2 = "0.11"
+rand = "0.10"
+chitchat = "0.14"
+# Test and benchmark only: peak heap measurement and benchmarks.
+peak_alloc = "0.3"
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+[profile.test]
+# Property tests and codecs are slow unoptimized.
+opt-level = 1
