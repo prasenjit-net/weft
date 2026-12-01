@@ -700,7 +700,7 @@ impl Node {
         let deadline = pending.deadline();
         let wire = pending.hello().clone();
         let result = self.check_admission(&wire, &identity, deadline).await;
-        let (hello, admission) = match result {
+        let (hello, admission, token_first) = match result {
             Ok(v) => v,
             Err(code) => {
                 self.count_refusal(code);
@@ -716,6 +716,11 @@ impl Node {
             match self.reserve(&st, &dir, &hello) {
                 Err(code) => Err((code, pending)),
                 Ok(()) => {
+                    // When the session was first admitted anywhere: from its
+                    // join token, else from this node, else now (W-CLU-08).
+                    let first_admitted = token_first
+                        .or_else(|| st.sessions.get(&hello.session_id).map(|s| s.admitted_ms))
+                        .unwrap_or_else(|| unix_ms(self.inner.clock.now()));
                     let update = self.placement_for(
                         &dir,
                         &hello.client_id,
@@ -723,12 +728,22 @@ impl Node {
                         &identity,
                         hello.max_connections,
                         st.status,
+                        first_admitted,
                     );
                     let (handle, incoming, connection) = pending.admit(update.clone())?;
                     drop(incoming);
                     st.next_id += 1;
                     let id = st.next_id;
-                    self.register(&mut st, id, handle, hello, identity, admission, update);
+                    self.register(
+                        &mut st,
+                        id,
+                        handle,
+                        hello,
+                        identity,
+                        admission,
+                        update,
+                        first_admitted,
+                    );
                     Ok((id, connection))
                 }
             }
@@ -763,7 +778,7 @@ impl Node {
         wire: &weftmux_core::admission::Hello,
         identity: &TransportIdentity,
         deadline: Instant,
-    ) -> Result<(Hello, Admission), ErrorCode> {
+    ) -> Result<(Hello, Admission, Option<u64>), ErrorCode> {
         let inner = &self.inner;
         let now = Instant::now();
         let limited = !inner
@@ -783,6 +798,7 @@ impl Node {
             return Err(ErrorCode::ADMISSION_FAILED);
         }
         let cert = identity.certificate_hash();
+        let mut first_admitted = None;
         let token = if wire.join_token.is_empty() {
             TokenStatus::Absent
         } else {
@@ -792,7 +808,10 @@ impl Node {
                 certificate: cert.as_ref(),
             };
             match inner.tokens.verify(&wire.join_token, subject, now_sys) {
-                Ok(()) => TokenStatus::Valid,
+                Ok(first) => {
+                    first_admitted = Some(first);
+                    TokenStatus::Valid
+                }
                 Err(e) => TokenStatus::Invalid(e),
             }
         };
@@ -814,7 +833,7 @@ impl Node {
                 tracing::debug!(client = %hello.client_id, reason = %reject.reason, "admission refused");
                 ErrorCode::ADMISSION_FAILED
             })?;
-        Ok((hello, admission))
+        Ok((hello, admission, first_admitted))
     }
 
     fn is_revoked(
@@ -863,6 +882,7 @@ impl Node {
 
     /// The PLACEMENT for a client: its placement minus this node, with a
     /// fresh token, and `RELEASE` if this node is not in it.
+    #[allow(clippy::too_many_arguments)]
     fn placement_for(
         &self,
         dir: &Directory,
@@ -871,6 +891,7 @@ impl Node {
         identity: &TransportIdentity,
         max_connections: u16,
         status: NodeStatus,
+        first_admitted: u64,
     ) -> PlacementUpdate {
         let me = &self.inner.cfg.node_id;
         let version = dir.version(&self.inner.cfg.placement_versions);
@@ -901,6 +922,7 @@ impl Node {
                 session_id: session,
                 certificate: cert.as_ref(),
             },
+            first_admitted,
             self.inner.clock.now(),
         );
         PlacementUpdate {
@@ -935,10 +957,10 @@ impl Node {
         identity: TransportIdentity,
         admission: Admission,
         sent: PlacementUpdate,
+        admitted_ms: u64,
     ) {
         let now = Instant::now();
         let sid = hello.session_id;
-        let admitted_ms = unix_ms(self.inner.clock.now());
         let session = st.sessions.entry(sid).or_insert_with(|| LocalSession {
             client_id: hello.client_id.clone(),
             max_connections: hello.max_connections,
@@ -950,6 +972,7 @@ impl Node {
             revoked: false,
             last_load: None,
         });
+        session.admitted_ms = session.admitted_ms.min(admitted_ms);
         session.routes = admission.routes;
         session.request_timeout = admission.request_timeout;
         session.max_connections = hello.max_connections;
@@ -1075,6 +1098,7 @@ impl Node {
                 .iter()
                 .filter(|c| c.node_id != cfg.node_id && held.contains(c.node_id.as_str()))
                 .count();
+            let first_admitted = s.admitted_ms;
             for c in &mut s.conns {
                 let stale = c.sent.placement.view_id != view
                     || c.sent.release == in_p
@@ -1088,6 +1112,7 @@ impl Node {
                             session_id: &sid,
                             certificate: cert.as_ref(),
                         },
+                        first_admitted,
                         self.inner.clock.now(),
                     );
                     let update = PlacementUpdate {

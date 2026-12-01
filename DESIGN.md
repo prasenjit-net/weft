@@ -1009,7 +1009,7 @@ Nodes send a fresh PLACEMENT on stream 0 whenever P changes (a node joins, leave
 
 A join token lets a node admit a client's further connections with a cheap check instead of repeating full authentication. That matters most when a node fails and all of its clients reconnect at once.
 
-- The token is an expiry time plus an HMAC-SHA256, over the client ID, session ID, and expiry, under a key shared by all nodes. Any node can verify it without shared state.
+- The token is an expiry time and the time the session was first admitted anywhere, plus an HMAC-SHA256 over both and the client ID and session ID, under a key shared by all nodes. Any node can verify it without shared state.
 - Lifetime is 10 minutes by default, and each PLACEMENT carries a fresh token. Nodes accept a token up to `token_skew` (default 30 s) past its expiry, to allow for clock differences between nodes.
 - Nodes accept tokens under the current and the previous key, so the key can be rotated without disruption.
 - A token is bound to one client session. If the client connected with a certificate, the HMAC also covers a SHA-256 hash of that certificate, and the token is accepted only over a connection that presents the same certificate. A stolen token is then useless without the client's private key. TLS is still required on every connection.
@@ -1028,7 +1028,7 @@ Join tokens are stateless and admitted connections live for hours, so revoking a
 
 A client ID names one client instance. A misconfigured deployment, or an old process that is still alive, can produce two live sessions with the same client ID. Without a rule, they would silently split traffic and look like one instance.
 
-- When the directory shows two live sessions for one client ID, the session first admitted most recently wins. Ties are broken by the larger session ID. Every node compares the same directory values, so they all pick the same winner.
+- When the directory shows two live sessions for one client ID, the session first admitted most recently wins. Ties are broken by the larger session ID. The first-admission time is stamped once, by the node that admits the session first, and travels in its join tokens, so every node that admits the session publishes the same value. Any two nodes that see both sessions therefore pick the same winner, even before gossip converges.
 - Nodes holding the other session's connections close them with two-phase GOAWAY `SESSION_DISPLACED`, so in-flight streams finish. The displaced session goes on the revocation list, so it cannot come back and displace the winner in turn.
 - A client pool that is displaced does not reconnect. It reports `PoolError::Displaced` to the application. If it was a stale process, nothing is lost; if two live processes share an ID, the operator sees it.
 - `duplicate_client_ids: Allow` turns this off, for deployments that share a client ID on purpose.
@@ -1273,6 +1273,12 @@ Each decision below is a proposal. Change any of them before implementation star
 - A QUIC transport, which would remove TCP head-of-line blocking.
 
 ## 15. Changes
+
+**v0.4.6: found by CI**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Duplicate client IDs | Each node published the time it admitted a session, and the winner was the session with the latest earliest time | The first-admission time is stamped once and carried in the join token, so every node publishes the same value (section 11, W-CLU-05, W-CLU-08) | Two sessions admitted in the same millisecond, seen through different partial views, made nodes pick different winners, and both sessions were displaced |
 
 **v0.4.5: crate names**
 

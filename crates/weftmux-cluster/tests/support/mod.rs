@@ -265,6 +265,9 @@ pub struct Cluster {
     pub opts: Options,
     /// Clock offsets per node, for skew tests.
     pub skew: HashMap<String, i64>,
+    /// Wall-clock time at the start, and the tokio instant it maps to:
+    /// node clocks follow tokio's (paused) time from here.
+    epoch: (SystemTime, tokio::time::Instant),
 }
 
 impl Cluster {
@@ -278,6 +281,7 @@ impl Cluster {
             tasks: HashMap::new(),
             opts,
             skew: HashMap::new(),
+            epoch: (SystemTime::now(), tokio::time::Instant::now()),
         };
         for i in 0..n {
             c.start(&format!("n{i}"));
@@ -294,6 +298,7 @@ impl Cluster {
         let fabric = self.fabric.clone();
         let me = id.to_owned();
         let offset = self.skew.get(id).copied().unwrap_or(0);
+        let epoch = self.epoch;
         let builder = Node::builder(id)
             .zone(zone)
             .client_address(format!("{id}:client"), id)
@@ -303,7 +308,7 @@ impl Cluster {
             .admit(self.admit.clone())
             .tick(self.opts.tick)
             .clock(move || {
-                let now = SystemTime::now();
+                let now = epoch.0 + epoch.1.elapsed();
                 if offset >= 0 {
                     now + Duration::from_secs(offset as u64)
                 } else {

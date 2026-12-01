@@ -265,6 +265,40 @@ async fn w_clu_08_duplicate_client_ids_displace_the_older_session() {
     assert!(displaced >= 1);
 }
 
+/// Two processes with one client ID starting at the same instant: their
+/// sessions tie on first admission, and every node must still pick the same
+/// winner, so exactly one survives (found by CI: both were displaced).
+#[tokio::test(start_paused = true)]
+async fn w_clu_08_simultaneous_sessions_leave_exactly_one() {
+    for _ in 0..5 {
+        let c = Cluster::new(3, Options::default()).await;
+        let (a, b) = tokio::join!(c.client("svc-d/1"), c.client("svc-d/1"));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let alive: Vec<&ClientPool> = [&a, &b]
+            .into_iter()
+            .filter(|p| !holders(&c, p).is_empty())
+            .collect();
+        assert_eq!(
+            alive.len(),
+            1,
+            "a {:?}, b {:?}",
+            holders(&c, &a),
+            holders(&c, &b)
+        );
+        eventually(10, "winner on 3 nodes", || placed(&c, alive[0], 3)).await;
+        let winner = alive[0].session_id();
+        let loser = if a.session_id() == winner { &b } else { &a };
+        // Ties break on the larger session ID.
+        assert!(winner > loser.session_id());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), loser.closed())
+                .await
+                .unwrap(),
+            PoolError::Displaced
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn w_clu_08_shared_ids_allowed_when_configured() {
     let opts = Options {
