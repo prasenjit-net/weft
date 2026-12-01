@@ -4,7 +4,7 @@ mod support;
 
 use bytes::{Bytes, BytesMut};
 use http::{Method, Version};
-use weft_proto::admission::Hello;
+use weft_proto::admission::{Hello, Placement, PlacementEntry};
 use weft_proto::frame::{self, Frame, HeadersPrefix, StreamId};
 use weft_proto::head::{self, HeadOptions, HeadPrefix};
 use weft_proto::hpack::{self, Field};
@@ -65,6 +65,21 @@ fn expected_frame(name: &str) -> Frame {
             client_id: "orders-svc/7".into(),
             join_token: Bytes::new(),
         }),
+        "placement-release" => Frame::Placement {
+            release: true,
+            placement: Placement {
+                view_id: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18],
+                token_ttl: 600,
+                join_token: Bytes::from_static(b"tok"),
+                entries: vec![PlacementEntry {
+                    node_id: "n2".into(),
+                    zone: "z1".into(),
+                    address: "n2.example:7443".into(),
+                    tls_name: "n2.example".into(),
+                    connections: 1,
+                }],
+            },
+        },
         other => panic!("no expectation for vector {other}"),
     }
 }
@@ -96,7 +111,7 @@ fn w_frame_00_section_4_vectors_decode_and_encode() {
         assert_eq!(&out[..], &bytes[..], "encode {name}");
         checked += 1;
     }
-    assert_eq!(checked, 8);
+    assert_eq!(checked, 9);
 }
 
 #[test]

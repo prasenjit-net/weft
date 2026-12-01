@@ -64,7 +64,7 @@ async fn get(h: &Handle, path: &str) -> Result<String, Error> {
         .body(Empty::<Bytes>::new())
         .unwrap();
     let res = h.send_request(req).await.map_err(|e| e.into_error())?;
-    let body = res.into_body().collect().await.map_err(|e| e)?.to_bytes();
+    let body = res.into_body().collect().await?.to_bytes();
     Ok(String::from_utf8(body.to_vec()).unwrap())
 }
 
@@ -150,9 +150,7 @@ async fn w_adm_03_node_without_admission_runs_without_placement() {
 async fn w_adm_03_client_without_admission_is_plain() {
     let (a, b) = tokio::io::duplex(64 * 1024);
     let node = tokio::spawn(async move { admission::accept(a, Config::default()).await });
-    let (client, inc, conn) = handshake(b, Role::Client, Config::default())
-        .await
-        .unwrap();
+    let (client, inc, conn) = handshake(b, Role::Client, Config::default()).await.unwrap();
     tokio::spawn(conn);
     drop(inc);
     match node.await.unwrap().unwrap() {
@@ -206,7 +204,10 @@ async fn w_adm_04_admission_is_bounded_by_the_handshake_timeout() {
         .build()
         .unwrap();
     let err = admission::connect(b, cfg, hello(b"")).await.unwrap_err();
-    assert!(matches!(err, Error::Timeout(weft_core::TimeoutKind::Handshake)));
+    assert!(matches!(
+        err,
+        Error::Timeout(weft_core::TimeoutKind::Handshake)
+    ));
     node.abort();
 }
 
@@ -234,9 +235,8 @@ async fn w_adm_03_hello_must_be_the_first_frame() {
 #[tokio::test]
 async fn w_adm_04_no_stream_before_placement() {
     let (a, b) = tokio::io::duplex(64 * 1024);
-    let client = tokio::spawn(async move {
-        admission::connect(a, Config::default(), hello(b"")).await
-    });
+    let client =
+        tokio::spawn(async move { admission::connect(a, Config::default(), hello(b"")).await });
     let mut raw = RawPeer::connect(b, admission_settings(), 0).await;
     assert!(matches!(raw.next_frame().await, Some(Frame::Hello(_))));
     let headers = raw.request(1, true);
@@ -248,9 +248,8 @@ async fn w_adm_04_no_stream_before_placement() {
 #[tokio::test]
 async fn w_adm_04_control_frames_before_placement_are_kept() {
     let (a, b) = tokio::io::duplex(64 * 1024);
-    let client = tokio::spawn(async move {
-        admission::connect(a, Config::default(), hello(b"")).await
-    });
+    let client =
+        tokio::spawn(async move { admission::connect(a, Config::default(), hello(b"")).await });
     let mut raw = RawPeer::connect(b, admission_settings(), 0).await;
     assert!(matches!(raw.next_frame().await, Some(Frame::Hello(_))));
     let p = placement(9, &["b"]);
@@ -277,7 +276,13 @@ async fn w_adm_04_control_frames_before_placement_are_kept() {
         .until(|f| matches!(f, Frame::Ping { ack: true, .. }))
         .await
         .unwrap();
-    assert!(matches!(ack, Frame::Ping { payload: [0, 1, 2, 3, 4, 5, 6, 7], .. }));
+    assert!(matches!(
+        ack,
+        Frame::Ping {
+            payload: [0, 1, 2, 3, 4, 5, 6, 7],
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -298,7 +303,10 @@ async fn w_adm_05_admission_frames_out_of_place_are_errors() {
         Some(Frame::Placement { .. })
     ));
     raw.send(&[Frame::Hello(hello(b"again"))]).await;
-    let goaway = raw.until(|f| matches!(f, Frame::GoAway { .. })).await.unwrap();
+    let goaway = raw
+        .until(|f| matches!(f, Frame::GoAway { .. }))
+        .await
+        .unwrap();
     assert_eq!(goaway_code(&goaway), Some(ErrorCode::PROTOCOL_ERROR));
     drop(node.await.unwrap());
 
@@ -319,14 +327,19 @@ async fn w_adm_05_admission_frames_out_of_place_are_errors() {
         placement: placement(2, &[]).placement,
     }])
     .await;
-    let goaway = raw.until(|f| matches!(f, Frame::GoAway { .. })).await.unwrap();
+    let goaway = raw
+        .until(|f| matches!(f, Frame::GoAway { .. }))
+        .await
+        .unwrap();
     assert_eq!(goaway_code(&goaway), Some(ErrorCode::PROTOCOL_ERROR));
     let _ = node.await;
 
     // A HELLO from the node, after admission.
     let (a, b) = tokio::io::duplex(64 * 1024);
     let client = tokio::spawn(async move {
-        let c = admission::connect(a, Config::default(), hello(b"")).await.unwrap();
+        let c = admission::connect(a, Config::default(), hello(b""))
+            .await
+            .unwrap();
         c.connection.await
     });
     let mut raw = RawPeer::connect(b, admission_settings(), 0).await;
@@ -339,14 +352,18 @@ async fn w_adm_05_admission_frames_out_of_place_are_errors() {
         Frame::Hello(hello(b"")),
     ])
     .await;
-    let goaway = raw.until(|f| matches!(f, Frame::GoAway { .. })).await.unwrap();
+    let goaway = raw
+        .until(|f| matches!(f, Frame::GoAway { .. }))
+        .await
+        .unwrap();
     assert_eq!(goaway_code(&goaway), Some(ErrorCode::PROTOCOL_ERROR));
     let _ = client.await;
 }
 
 #[tokio::test]
 async fn w_adm_05_side_without_admission_ignores_admission_frames() {
-    let (mut raw, _incoming, _task, server) = common::server_with_raw_client(Config::default()).await;
+    let (mut raw, _incoming, _task, server) =
+        common::server_with_raw_client(Config::default()).await;
     raw.send(&[
         Frame::Hello(hello(b"")),
         Frame::Placement {
@@ -382,7 +399,8 @@ async fn graceful_shutdown_and_close_carry_their_code() {
         })
     };
     tokio::task::yield_now().await;
-    p.server.graceful_shutdown_with(ErrorCode::SESSION_DISPLACED);
+    p.server
+        .graceful_shutdown_with(ErrorCode::SESSION_DISPLACED);
     assert_eq!(slow.await.unwrap().unwrap(), http::StatusCode::OK);
     p.client.closed().await;
     assert_eq!(
@@ -394,7 +412,10 @@ async fn graceful_shutdown_and_close_carry_their_code() {
     assert_eq!(p.client.peer_goaway_code(), None);
     p.server.close(ErrorCode::ADMISSION_FAILED);
     p.client.closed().await;
-    assert_eq!(p.client.peer_goaway_code(), Some(ErrorCode::ADMISSION_FAILED));
+    assert_eq!(
+        p.client.peer_goaway_code(),
+        Some(ErrorCode::ADMISSION_FAILED)
+    );
     // Closing on our own decision is not a connection error.
     assert!(p.server_task.await.unwrap().is_ok());
 }

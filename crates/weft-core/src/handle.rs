@@ -350,6 +350,12 @@ impl Handle {
         let _ = rx.wait_for(|s| *s == ConnState::Closed).await;
     }
 
+    /// True once either side has started a graceful shutdown, or the
+    /// connection has ended: new requests should go elsewhere.
+    pub fn is_draining(&self) -> bool {
+        *self.shared.state.borrow() != ConnState::Running
+    }
+
     /// True once the connection has ended.
     pub fn is_closed(&self) -> bool {
         *self.shared.state.borrow() == ConnState::Closed

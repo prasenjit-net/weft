@@ -46,3 +46,11 @@ hex 7F FF FF FF   00 00 00 00
 hex 00 00 22 08 00 00 00 00 00
 hex 01   00 08   00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F
 hex 0C 6F 72 64 65 72 73 2D 73 76 63 2F 37   00 00
+
+[placement-release]
+# PLACEMENT with RELEASE: view 11..18, token_ttl 600, token "tok", one entry
+# n2 in zone z1 at n2.example:7443 (TLS name n2.example), 1 connection
+hex 00 00 34 09 01 00 00 00 00
+hex 11 12 13 14 15 16 17 18   00 00 02 58   00 03 74 6F 6B   01
+hex 02 6E 32   02 7A 31   0F 6E 32 2E 65 78 61 6D 70 6C 65 3A 37 34 34 33
+hex 0A 6E 32 2E 65 78 61 6D 70 6C 65   01
