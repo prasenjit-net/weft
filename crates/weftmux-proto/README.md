@@ -28,6 +28,6 @@ let frame = decoder.decode(&mut wire).unwrap().unwrap();
 assert!(matches!(frame, Frame::WindowUpdate { increment: 65_536, .. }));
 ```
 
-See [DESIGN.md](https://github.com/prasenjit-net/weft/blob/main/DESIGN.md) for the protocol and [spec/WEFT-1.md](https://github.com/prasenjit-net/weft/blob/main/spec/WEFT-1.md) for its numbered rules.
+See [DESIGN.md](https://github.com/prasenjit-net/weftmux/blob/main/DESIGN.md) for the protocol and [spec/WEFT-1.md](https://github.com/prasenjit-net/weftmux/blob/main/spec/WEFT-1.md) for its numbered rules.
 
 Licensed under either of Apache License 2.0 or MIT, at your option.

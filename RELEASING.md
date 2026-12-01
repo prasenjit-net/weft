@@ -33,7 +33,7 @@ After the first non-pre-release, list the crates in `.github/semver-baseline`, o
 | Field | Value |
 | --- | --- |
 | Repository owner | `prasenjit-net` |
-| Repository name | `weft` |
+| Repository name | `weftmux` |
 | Workflow filename | `release.yml` |
 | Environment | `release` |
 
