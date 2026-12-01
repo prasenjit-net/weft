@@ -27,6 +27,11 @@ futures-core = "0.3"
 tokio = "1.40"
 tokio-util = "0.7"
 tracing = "0.1"
+# weft-cluster: join tokens, placement hashing, randomness, and gossip.
+hmac = "0.13"
+sha2 = "0.11"
+rand = "0.10"
+chitchat = "0.14"
 # Test and benchmark only: peak heap measurement and benchmarks.
 peak_alloc = "0.3"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }

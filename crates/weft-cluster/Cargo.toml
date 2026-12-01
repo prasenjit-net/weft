@@ -1,12 +1,36 @@
 [package]
 name = "weft-cluster"
+description = "Cluster layer for WEFT/1: admission, placement, client pools, join tokens, gossip directory, and forwarding between nodes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# A placeholder until phase 5.
+keywords.workspace = true
+categories.workspace = true
+# Not published with the 0.1.0 core crates; see CHANGELOG.md.
 publish = false
+
+[dependencies]
+bytes.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync", "time", "rt", "macros", "net"] }
+tracing.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+rand.workspace = true
+chitchat = { workspace = true, optional = true }
+
+[features]
+default = ["gossip"]
+# Membership over UDP gossip with chitchat. Without it, bring your own
+# `Membership` (DESIGN.md section 11).
+gossip = ["dep:chitchat"]
+
+[dev-dependencies]
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["full", "test-util"] }
+chitchat = { workspace = true }
 
 [lints]
 workspace = true
