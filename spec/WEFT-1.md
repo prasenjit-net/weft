@@ -62,7 +62,7 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-FLOW-04 | Credit is returned when the application consumes bytes (for compressed bodies, when the decoder takes them in). Discarded DATA is refunded at once. | 8 | `tests/state.rs`, `weft-core` `tests/streams.rs` |
 | W-FLOW-05 | A WINDOW\_UPDATE goes out once half a window is pending, or sooner when the peer holds less than a quarter of the window, so a sender never waits on credit the receiver already has. | 8 | `flow.rs`, `weft-core` `tests/lifecycle.rs` |
 | W-FLOW-06 | Credit reclaim: when the peer's connection credit falls below a quarter of the window, the stream holding the most bytes unread for `reclaim_after` is reset with `CANCEL` and its credit refunded, until credit is above a quarter again. | 8 | `flow.rs`, `weft-core` `tests/lifecycle.rs` |
-| W-FLOW-07 | Credit stall: a stream that has buffered data but no stream credit for `credit_stall_timeout` is reset with `CANCEL`. | 8 | `weft-core` `tests/lifecycle.rs` |
+| W-FLOW-07 | Credit stall: a stream that has buffered data but no credit to send it, at the stream or the connection level, for `credit_stall_timeout` is reset with `CANCEL`. | 8 | `weft-core` `tests/lifecycle.rs`, `tests/security.rs` |
 
 ## Shutdown and liveness (LIVE)
 
@@ -77,10 +77,10 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 
 | ID | Rule | DESIGN.md | Checked by |
 | --- | --- | --- | --- |
-| W-ABUSE-01 | More than 200 peer resets of streams the application has not accepted, within 10 s, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs` |
-| W-ABUSE-02 | Peer resets of more than 50% of accepted peer-opened streams, over the last 1,000 (judged from 100 on), is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs` |
-| W-ABUSE-03 | More than 10,000 junk frames (unknown types, empty DATA without `END_STREAM`, frames discarded on closed streams) within 10 s, when they also outnumber useful frames, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs` |
-| W-ABUSE-04 | More than 1,000 queued control replies (PING acknowledgements) is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs` |
+| W-ABUSE-01 | More than 200 peer resets of streams the application has not accepted, within 10 s, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs`, `tests/security.rs` |
+| W-ABUSE-02 | Of the last 1,000 peer-opened streams, counted when they open, more than 50% reset by the peer after the application accepted them (judged from 100 streams on) is a connection error (`ENHANCE_YOUR_CALM`). Streams still running count as not reset. | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs`, `tests/security.rs` |
+| W-ABUSE-03 | More than 10,000 junk frames (unknown types, empty DATA without `END_STREAM`, any frame absorbed on a closed stream including RST\_STREAM and WINDOW\_UPDATE, and PING acknowledgements of nothing this side sent) within 10 s, when they also outnumber useful frames, is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `abuse.rs`, `weft-core` `tests/protocol.rs`, `tests/security.rs` |
+| W-ABUSE-04 | More than 1,000 queued control replies (PING acknowledgements, and RST\_STREAM provoked by the peer's frames, such as refusals) is a connection error (`ENHANCE_YOUR_CALM`). | 10 | `weft-core` `tests/protocol.rs`, `tests/security.rs` |
 
 ## Tunnels (TUN)
 
@@ -115,7 +115,7 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-HPACK-02 | A string is Huffman-coded only when that is strictly shorter. An encoded block is never larger than its counted size plus 5 bytes for a table size update. | 7 | `tests/properties.rs` |
 | W-HPACK-03 | A Huffman string containing EOS, or with padding longer than 7 bits or not made of ones, is a decoding error. | 7 | `hpack/huffman.rs` |
 | W-HPACK-04 | `authorization`, `proxy-authorization`, `set-cookie`, `x-api-key`, `x-auth-token`, `x-csrf-token`, `x-xsrf-token`, and any configured name are sent as never-indexed literals; so is a `cookie` value (or crumb) shorter than 20 bytes. A received never-indexed field stays never-indexed. | 7 | `head.rs` |
-| W-HPACK-05 | The decoder counts `name + value + 32` per field while decoding. Past the limit it stops keeping fields but finishes the block, so the table stays in sync, and the stream is reset with `HEAD_TOO_LARGE`. | 7 | `hpack/decoder.rs` |
+| W-HPACK-05 | The decoder counts `name + value + 32` per field while decoding. Past the limit it stops keeping fields but finishes the block, so the table stays in sync, and the stream is reset with `HEAD_TOO_LARGE`. | 7 | `hpack/decoder.rs`, `weft-core` `tests/security.rs` |
 | W-HPACK-06 | A malformed block, an index out of range, or a table size update above the advertised size or after the first field is a connection error (`COMPRESSION_ERROR`). | 7 | `hpack/decoder.rs` |
 
 ## Heads and HTTP mapping (HEAD)
@@ -144,5 +144,5 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-BODY-01 | When `body_codec` is 1, the half's DATA payloads, concatenated, MUST form exactly one complete zstd frame (RFC 8878), or zero bytes for an empty body. | 7 | `body.rs`, `tests/properties.rs` |
 | W-BODY-02 | DATA boundaries carry no meaning; any slicing of the compressed stream is valid. | 7 | `body.rs`, `tests/properties.rs` |
 | W-BODY-03 | The frame MUST NOT reference a dictionary, MUST NOT be skippable or legacy, and MUST NOT be followed by any bytes. A frame still incomplete at the end of the half is an error. Each is a stream error (`COMPRESSION_ERROR`). | 7 | `body.rs` |
-| W-BODY-04 | The frame MUST NOT need a window larger than `2^MAX_BODY_WINDOW_LOG` of the receiver. Decoded bytes may not exceed `max_decompression_ratio` times the compressed bytes consumed, plus a grace allowance. Each is a stream error (`COMPRESSION_ERROR`). | 7 | `body.rs` |
+| W-BODY-04 | The frame MUST NOT need a window larger than `2^MAX_BODY_WINDOW_LOG` of the receiver. Decoded bytes may not exceed `max_decompression_ratio` times the compressed bytes consumed, plus a grace allowance. Each is a stream error (`COMPRESSION_ERROR`). | 7 | `body.rs`, `weft-core` `tests/security.rs` |
 | W-BODY-05 | A sender uses zstd for a half only if the peer accepts it, compression is enabled, the half may have a body and is not a tunnel, the message has no `Content-Encoding`, its type is compressible, its length is unknown or at least `min_compress_size`, fewer than `min(local, peer MAX_COMPRESSED_STREAMS)` halves are already compressed, and the `should_compress` hook agrees. | 7 | `body.rs` |

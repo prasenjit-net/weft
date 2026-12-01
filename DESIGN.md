@@ -540,7 +540,7 @@ Many streams share one TCP connection. Without credit, one fast stream starves t
 - A stream is ready when it has a response head, informational head, or trailers to send, or has buffered body bytes and credit in both windows.
 - Each turn, a stream sends at most `min(MAX_FRAME_SIZE, stream credit, connection credit)` bytes from its send buffer, so no stream monopolizes the connection.
 - The transport write buffer has a high-water mark (`write_buffer_limit`, default 64 KiB). When it is full, the writer stops building frames. Send buffers then fill and pumps stop polling application bodies, which gives backpressure in the other direction.
-- **Credit stall.** A stream that has had buffered data but zero stream-level credit for `credit_stall_timeout` (default 5 minutes) is reset with `CANCEL`. This releases a concurrency slot that a peer that never reads would otherwise hold forever.
+- **Credit stall.** A stream that has had buffered data but no credit to send it, at the stream or the connection level, for `credit_stall_timeout` (default 5 minutes) is reset with `CANCEL`. This releases a concurrency slot that a peer that never grants credit would otherwise hold forever.
 - The reader task never waits on the writer or on the application. Inbound data is bounded by the windows, inbound heads by the accept queue, and control replies by a bounded queue (section 10).
 - v1 has no priorities or weights. The scheduler sits behind an internal trait so weights can be added later without a wire change.
 
@@ -808,34 +808,36 @@ Every input from the peer is untrusted. Each limit below has a default, a place 
 | Compressed halves decoded at once | 16 | RST\_STREAM `PROTOCOL_ERROR` |
 | Decompression ratio | 200, after a 1 MiB grace | RST\_STREAM `COMPRESSION_ERROR` |
 | Peer resets of streams the application has not yet accepted | 200 per 10 s | GOAWAY `ENHANCE_YOUR_CALM` |
-| Peer resets of accepted streams | More than 50% of peer-opened streams, measured over the last 1,000 | GOAWAY `ENHANCE_YOUR_CALM` |
-| Junk frames: unknown types, empty DATA without `END_STREAM`, frames discarded on closed streams | More than 10,000 per 10 s *and* more than useful frames in the same period | GOAWAY `ENHANCE_YOUR_CALM` |
-| Queued control-frame replies (PING acknowledgements, and so on) | 1,000 | GOAWAY `ENHANCE_YOUR_CALM` |
+| Peer resets of accepted streams | More than 50% of peer-opened streams, measured over the last 1,000 counted when they open, so long-lived streams still running count as healthy | GOAWAY `ENHANCE_YOUR_CALM` |
+| Junk frames: unknown types, empty DATA without `END_STREAM`, any frame absorbed on a closed stream (RST\_STREAM and WINDOW\_UPDATE included), PING acknowledgements of nothing sent | More than 10,000 per 10 s *and* more than useful frames in the same period | GOAWAY `ENHANCE_YOUR_CALM` |
+| Queued control-frame replies (PING acknowledgements, RST\_STREAM refusals, and so on) | 1,000 | GOAWAY `ENHANCE_YOUR_CALM` |
 | Client admissions per node (cluster) | 200 per second, bursts up to 1,000 | GOAWAY `ENHANCE_YOUR_CALM`; the client backs off |
 | Connections per client session per node (cluster) | The `connections` value in its placement entry, plus one during reconciliation | GOAWAY `ADMISSION_FAILED` |
-| Stream blocked on credit | 5 minutes | RST\_STREAM `CANCEL` |
+| Stream blocked on stream or connection credit | 5 minutes | RST\_STREAM `CANCEL` |
 | Unread body holding scarce connection credit | 30 s | RST\_STREAM `CANCEL` (credit reclaim, section 8) |
 | Stream idle (no frames either way) | Off; tunnels and long-polls are legitimately idle | RST\_STREAM `CANCEL` when enabled |
 
 The reset limits are separate on purpose. Browsers cancel requests all the time (navigation, aborted fetches), and a proxy forwards those cancellations as `CANCEL`, so a flat cap on resets would shut down healthy, busy connections. Resets of streams the application never accepted cost almost nothing to handle and are the signature of a rapid-reset attack, so they get a tight rate limit. Resets of accepted streams are judged by their share of all traffic instead. Both thresholds are configurable.
 
-**Memory budget per connection** (defaults, worst case; encoder and decoder sizes are estimates to confirm in the M3 benchmarks)
+**Memory budget per connection** (defaults, worst case). Measured in phase 4 by the security and memory tests (`weft-core` `tests/security.rs` and `tests/memory.rs`, which count the Rust heap) and by asking zstd for its context sizes (`weft-proto` `tests/zstd_contexts.rs`, zstd 1.6.0), since zstd allocates outside the Rust heap.
 
-| Item | Bound |
-| --- | --- |
-| Buffered inbound body bytes | Connection window: 16 MiB |
-| zstd decoder contexts | 16 × about 0.3 MiB ≈ 5 MiB, plus bodies that have ended but are not yet read, which credit reclaim bounds |
-| Heads waiting in the accept queue | 256 × 16 KiB = 4 MiB |
-| Outgoing body send buffers | `send_buffer_limit`: 16 MiB |
-| zstd encoder contexts | 16 × about 1 MiB ≈ 16 MiB |
-| HPACK tables, write buffer, per-stream state | 4 KiB × 2 + 64 KiB + 1,000 × about 1 KiB ≈ 1 MiB |
-| **Total** | **about 58 MiB** |
+| Item | Bound | Measured |
+| --- | --- | --- |
+| Buffered inbound body bytes | Connection window: 16 MiB | 16.4 MiB of heap for 15.5 MiB of unread uploads |
+| zstd decoder contexts | 16 × 0.6 MiB ≈ 9.5 MiB, plus bodies that have ended but are not yet read, which credit reclaim bounds | 0.59 MiB per context at window log 17 |
+| Heads waiting in the accept queue | 256 × 16 KiB × 1.3 ≈ 5.2 MiB | 4.6 MiB for 256 heads of 14.6 KiB counted size: decoded heads take about 1.3 times their counted size |
+| Outgoing body send buffers | `send_buffer_limit`: 16 MiB | 400 stalled responses stay under the cap (24.3 MiB in total, of which about 8.5 MiB is the applications' own chunks and stream state) |
+| zstd encoder contexts | 16 × 1.75 MiB ≈ 28 MiB | 1.62 MiB per context at level 3, window log 17 (1.20 MiB at window log 16, 0.93 MiB at level 1) |
+| HPACK tables, buffers, task, per-stream state | 113 KiB + 1,000 × 5.3 KiB ≈ 5.3 MiB | 113 KiB per idle connection; 5.2 KiB per open stream, including its request head and body channel |
+| **Total** | **about 80 MiB** | |
+
+The v0.4 estimates (about 58 MiB in total) were low on three lines: zstd contexts are larger than estimated (1.62 MiB, not 1 MiB, per encoder; 0.59 MiB, not 0.3 MiB, per decoder), and an open stream costs about 5 KiB, not 1 KiB. Lowering `body_window_log` and `max_body_window_log` to 16 brings the contexts to 1.20 MiB and 0.34 MiB, which saves about 10 MiB per connection at a small cost in compression ratio.
 
 A server holding many client connections should size `initial_connection_window`, `send_buffer_limit`, and the compression limits from this table.
 
 **Memory budget per process**
 
-A server cannot afford every connection's worst case at once: 1,000 client connections at the defaults above could pin about 58 GiB. A `MemoryBudget` handle, passed through `Config` and shared by every connection in the process, caps the total. It turns overload into backpressure instead of failures:
+A server cannot afford every connection's worst case at once: 1,000 client connections at the defaults above could pin about 80 GiB. A `MemoryBudget` handle, passed through `Config` and shared by every connection in the process, caps the total. It turns overload into backpressure instead of failures:
 
 - **Receive side.** Connection-level credit is granted out of the budget. Every connection may always hold 64 KiB of credit, so none can deadlock; beyond that, a WINDOW\_UPDATE on stream 0 goes out only while the budget has room. Under pressure, peers slow down instead of connections failing.
 - **Send side.** Send buffers and zstd encoder contexts draw from the same budget. When it is exhausted, pumps stop polling application bodies, and a half that would have been compressed is sent uncompressed instead of waiting for an encoder. Like the 64 KiB receive floor, each connection may always buffer `stream_send_buffer` (64 KiB) of outgoing data outside the budget, so no connection deadlocks waiting for memory that others hold. `ReplayBody` buffers are not counted yet.
@@ -843,7 +845,7 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
 - **Decoder contexts** stay bounded per connection by `MAX_COMPRESSED_STREAMS`.
 - **Admission.** When usage stays above 90% for 10 s, a cluster node marks itself in gossip as not accepting clients, so placement moves new clients elsewhere, and it refuses new client connections with `ENHANCE_YOUR_CALM`. Clients already connected keep working. The node accepts clients again once usage falls below 80%.
 
-`weft-core` has no budget by default, so a single connection behaves as before. `weft-cluster` sets one by default: half the memory limit detected from the container (cgroup), or 4 GiB if none is found. It also uses smaller defaults on client connections: a 4 MiB connection window, a 4 MiB send buffer limit, and 8 compressed streams. That lowers the worst case per client connection from about 58 MiB to about 23 MiB.
+`weft-core` has no budget by default, so a single connection behaves as before. `weft-cluster` sets one by default: half the memory limit detected from the container (cgroup), or 4 GiB if none is found. It also uses smaller defaults on client connections: a 4 MiB connection window, a 4 MiB send buffer limit, and 8 compressed streams. That lowers the worst case per client connection from about 80 MiB to about 36 MiB.
 
 **Threats and mitigations**
 
@@ -1244,7 +1246,7 @@ Each decision below is a proposal. Change any of them before implementation star
 3. How many concurrent streams (including long-lived WebSockets and server-sent events) and how much throughput do you expect on one connection? That decides `max_concurrent_streams`, the window defaults, and the memory budget in section 10.
 4. What request rate do you expect per connection? At 10,000 requests per second, stream IDs last about 30 hours (D16).
 5. Will Weft run directly over TLS, or behind an existing TLS terminator? This affects keepalive defaults and where authentication lives.
-6. Which license, and are the crate names `weft-proto`, `weft-core`, `weft-hyper`, and `weft-cluster` free on crates.io? Check before the first publish.
+6. Which license, and which crate names? Checked on 30 November 2026: `weft-proto`, `weft-hyper`, and `weft-cluster` are free on crates.io, but `weft-core` (an unrelated agent runtime, 0.1.1) and `weft` (an HTML templating crate) are taken. Publishing needs a new name for the core crate, or the whole family, before 0.1.0 goes out. Packaging `weft-hyper` already resolves `weft-core = "0.1"` to the unrelated crate.
 7. How many nodes, zones, and routes (tenants) do you expect? This decides between gossip and a store for the directory (D23), and whether a full mesh of peer links is acceptable.
 8. Can clients reach each node's direct address, or only the load balancer? If only the load balancer, each node needs its own hostname on it, for example routed by SNI.
 9. Is a `pool_size` of 3, one node per zone in a three-zone region, the right default?
@@ -1262,6 +1264,19 @@ Each decision below is a proposal. Change any of them before implementation star
 - A QUIC transport, which would remove TCP head-of-line blocking.
 
 ## 15. Changes
+
+**v0.4.3: findings from hardening (phase 4)**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Junk frames | RST\_STREAM and WINDOW\_UPDATE on closed streams were ignored without counting; any PING acknowledgement counted as useful | Both count as junk, and so does an acknowledgement of a PING this side never sent (section 10, W-ABUSE-03) | A flood of them tripped no limit |
+| Control replies | Only PING acknowledgements were capped | RST\_STREAM replies the peer provokes, such as refusals, share the 1,000-reply cap (section 10, W-ABUSE-04) | A peer could open refused streams without reading and grow the reply queue until the write-stall timeout |
+| Credit stall | Only streams without stream credit were timed | Streams waiting for connection credit are timed too (sections 8 and 10, W-FLOW-07) | A peer that granted stream credit but never connection credit held its streams forever |
+| Accepted-reset share | Each stream counted when it finished | Each stream counts when it opens, and is marked if the peer resets it after acceptance (section 10, W-ABUSE-02) | Cancellations were counted before the completions that offset them, so normal navigation away from long-lived streams (event streams, long polls) looked like an attack |
+| Received DATA | Payloads were slices of the read buffer | A payload handed to the application is copied out | An unread slice pinned a whole read-buffer block: 15.5 MiB of unread uploads held 30 MiB of heap |
+| HPACK strings | Huffman-decoded values kept the decoder's spare capacity | Trimmed to size | Queued heads held about 1.6 times their size; now about 1.3 |
+| Memory budget | Estimated: 58 MiB per connection, 1 MiB per zstd encoder | Measured: about 80 MiB, 1.62 MiB per encoder, 0.59 MiB per decoder, 5.2 KiB per stream; the budget charges 1.75 MiB per encoder (section 10) | The estimates were never measured before |
+| Crate names | Assumed free | `weft-core` and `weft` are taken on crates.io (open question 6) | Checked before the first release |
 
 **v0.4.2: findings from implementing phase 3**
 

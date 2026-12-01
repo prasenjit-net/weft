@@ -226,6 +226,8 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 - The security tests pass, and measured memory stays within budget.
 - Benchmarks are recorded.
 
+**As built.** Hardening changed the driver in six places, all recorded in DESIGN.md v0.4.3: closed-stream RST\_STREAM and WINDOW\_UPDATE and unsolicited PING acknowledgements now count as junk; provoked RST\_STREAM replies share the control-reply cap; withheld connection credit starts the credit-stall clock; the accepted-reset share counts streams when they open; delivered DATA is copied out of the read buffer; and Huffman-decoded strings drop their spare capacity. Measuring memory replaced the 58 MiB estimate with about 80 MiB per connection, mostly because zstd contexts are larger than estimated. zstd allocates through the C allocator, so its contexts are measured by asking zstd (`ZSTD_sizeof_*`) rather than by the heap counter the other memory tests use. `weft-core` and `weft` are taken on crates.io, so publishing waits for a naming decision; `cargo-semver-checks` runs in CI but skips until the first release gives it a baseline. The release fuzzing ran 25.4 CPU-hours with no findings (each codec target 3.2 hours on one worker, the connection target 3.2 hours on four workers against the final driver), and its minimized corpus is committed. The benchmark baseline is in BENCHMARKS.md.
+
 ## Phase 5: Cluster
 
 **Goal.** Several nodes form a cluster, clients keep connections to several nodes, and requests reach a client from any node. Covers DESIGN.md section 11 as of v0.4.

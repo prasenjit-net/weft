@@ -5,16 +5,17 @@ Weft carries HTTP messages over one persistent, multiplexed, compressed TCP conn
 - [DESIGN.md](DESIGN.md): the protocol (`WEFT/1`), the Rust API, and the rationale. [design-overview.svg](design-overview.svg) summarizes it in one picture.
 - [spec/WEFT-1.md](spec/WEFT-1.md): the normative rules, with the IDs that tests cite.
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): the five implementation phases.
+- [CHANGELOG.md](CHANGELOG.md) and [BENCHMARKS.md](BENCHMARKS.md): what each release contains, and the recorded performance baseline.
 
 ## Status
 
-Phase 3 of 5: the wire codecs (`weft-proto`), the connection engine with tunnels (`weft-core`), and the hyper adapters (`weft-hyper`) are implemented and tested. `weft-cluster` is a placeholder until phase 5.
+Phase 4 of 5: the core crates (`weft-proto`, `weft-core`, `weft-hyper`) are hardened and versioned 0.1.0, ready to publish once the crate names are settled (`weft-core` is taken on crates.io; see DESIGN.md open question 6). `weft-cluster` is a placeholder until phase 5.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
-| `weft-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | Phases 1 and 2 |
-| `weft-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | Phases 2 and 3 |
-| `weft-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | Phase 3 |
+| `weft-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | 0.1.0 |
+| `weft-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | 0.1.0 |
+| `weft-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | 0.1.0 |
 | `weft-cluster` | Cluster admission, placement, pools, forwarding | Phase 5 |
 
 ## Trying it
@@ -38,6 +39,9 @@ cargo test --workspace --all-features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 PROPTEST_CASES=10000 cargo test -p weft-proto --release                      # longer property runs
 WEFT_CHAOS_SEEDS=1000 cargo test -p weft-core --test chaos --release         # hostile-I/O run
+cargo test -p weft-core --test security --test memory -- --nocapture         # attacks and memory, with measured peaks
+cargo test -p weft-proto --test zstd_contexts -- --nocapture                 # zstd context sizes
+cargo bench -p weft-proto && cargo bench -p weft-core                         # benchmarks (BENCHMARKS.md)
 cargo deny check
 ```
 
@@ -45,7 +49,7 @@ Test vectors shared by every test are in [`spec/vectors/`](spec/vectors/).
 
 ## Fuzzing
 
-The fuzz targets need nightly Rust and [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz). Seed inputs live in `fuzz/seeds/`; libFuzzer writes what it finds to `fuzz/corpus/`, which is not committed.
+The fuzz targets need nightly Rust and [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz). Hand-written seed inputs live in `fuzz/seeds/`. `fuzz/corpus/` holds the minimized corpus from the release fuzzing campaign; runs add to it. CI fuzzes each target for 60 seconds on every pull request and 30 minutes nightly.
 
 ```sh
 cd fuzz
@@ -53,7 +57,7 @@ cargo +nightly fuzz list
 cargo +nightly fuzz run frame_decoder corpus/frame_decoder seeds/frame_decoder -- -max_total_time=600
 ```
 
-Targets: `frame_decoder`, `hpack_decoder`, `head_decoder`, and `body_decoder`.
+Targets: `frame_decoder`, `hpack_decoder`, `head_decoder`, `body_decoder`, and `connection`, which feeds arbitrary bytes to a whole connection as its peer, with an application answering, and requires it to end within an hour of virtual time. `cargo test -p weft-core --test fuzz_seeds -- --ignored` regenerates the `connection` seeds.
 
 ## License
 
