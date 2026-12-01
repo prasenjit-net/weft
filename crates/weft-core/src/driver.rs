@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -22,6 +22,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::time::{Instant, Sleep};
 use weft_proto::abuse::{JunkBudget, ResetShare, SlidingCount};
+use weft_proto::admission::Hello;
 use weft_proto::flow::{self, ReclaimCandidate, RecvWindow, SendWindow};
 use weft_proto::frame::{self, FrameHeader, HeadersPrefix, kind};
 use weft_proto::head::{self, BodyCodec, HeadKind, HeadOptions, HeadPrefix};
@@ -30,11 +31,12 @@ use weft_proto::settings::{Features, Settings};
 use weft_proto::stream::{Half, HalfFrame, Side, StreamIds, Unknown};
 use weft_proto::{ErrorCode, Frame, FrameDecoder, Scope, StreamId};
 
+use crate::admission::PlacementUpdate;
 use crate::body::{BodyParams, RecvBody};
 use crate::config::Config;
 use crate::error::{Error, SendError, TimeoutKind};
 use crate::ext::OnInformational;
-use crate::handle::{ConnState, Handle, Inbound, Incoming, Responder, Shared};
+use crate::handle::{AdmissionSide, ConnState, Handle, Inbound, Incoming, Responder, Shared};
 use crate::metrics::{Observer, StreamOutcome};
 use crate::msg::{Cmd, DoneTx, OutHead, PendingOpen, RecvEvent, Waiter};
 use crate::pump::{BodyStarter, PumpCtx};
@@ -78,12 +80,58 @@ pub async fn handshake<T>(
 where
     T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    let ex = exchange(&mut io, &config, &Intro::Plain).await?;
+    Ok(build(io, role, config, ex, AdmissionSide::None, None))
+}
+
+/// What the handshake adds for cluster admission (DESIGN.md section 11).
+pub(crate) enum Intro {
+    /// No admission: `FEATURES.ADMISSION` is not set.
+    Plain,
+    /// Client: set `ADMISSION` and send this HELLO right after SETTINGS.
+    Hello(Hello),
+    /// Node: set `ADMISSION` and read the client's HELLO.
+    Node,
+}
+
+/// The admission frame the handshake read, if admission was negotiated.
+pub(crate) enum Got {
+    Nothing,
+    Hello(Hello),
+    Placement(PlacementUpdate),
+}
+
+/// Everything the handshake learned, ready for [`build`].
+pub(crate) struct Exchanged {
+    pub(crate) local: Settings,
+    pub(crate) peer: Settings,
+    pub(crate) rbuf: BytesMut,
+    pub(crate) reserved: usize,
+    pub(crate) initial_update: u32,
+    pub(crate) got: Got,
+}
+
+/// Exchanges prefaces and SETTINGS and, when both sides set `ADMISSION`,
+/// reads up to the admission frame: HELLO on a node, PLACEMENT on a client
+/// (W-ADM-03). The whole exchange is bounded by `handshake_timeout`.
+pub(crate) async fn exchange<T>(
+    io: &mut T,
+    config: &Config,
+    intro: &Intro,
+) -> Result<Exchanged, Error>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
     config.validate().map_err(|e| Error::InvalidMessage(e.0))?;
-    let local = config.local_settings();
+    let mut local = config.local_settings();
+    if !matches!(intro, Intro::Plain) {
+        local.features = local.features.with(Features::ADMISSION);
+    }
+    let node = matches!(intro, Intro::Node);
     let reserved = config
         .memory_budget
         .as_ref()
-        .map_or(0, |b| b.reserve_up_to(recv_reservation_target(&config, b)));
+        .map_or(0, |b| b.reserve_up_to(recv_reservation_target(config, b)));
     let initial_update = if config.memory_budget.is_some() {
         reserved as u32
     } else {
@@ -93,6 +141,10 @@ where
     let mut written = 0usize;
     let mut got_preface = false;
     let mut peer: Option<Settings> = None;
+    let mut got = Got::Nothing;
+    // Control frames that arrived before PLACEMENT, re-encoded for the
+    // driver to process in order.
+    let mut replay = BytesMut::new();
     let mut rbuf = BytesMut::with_capacity(16 * 1024);
     let mut scratch = vec![0u8; 16 * 1024];
     let mut decoder = FrameDecoder::new(local.max_frame_size);
@@ -103,6 +155,13 @@ where
             .map_err(|_| Error::Protocol(ErrorCode::INTERNAL_ERROR))
     };
     encode(Frame::Settings(local), &mut out)?;
+    if let Intro::Hello(hello) = intro {
+        // HELLO is the client's first frame after SETTINGS (W-ADM-03).
+        hello
+            .validate()
+            .map_err(|e| Error::InvalidMessage(e.reason))?;
+        encode(Frame::Hello(hello.clone()), &mut out)?;
+    }
     if initial_update > 0 {
         encode(
             Frame::WindowUpdate {
@@ -115,7 +174,7 @@ where
 
     // Read and write at the same time: with small transport buffers, a side
     // that wrote everything before reading could wait on its peer forever.
-    let io_ref = &mut io;
+    let io_ref = &mut *io;
     let exchange = std::future::poll_fn(move |cx| {
         let io = &mut *io_ref;
         while written < out.len() {
@@ -129,6 +188,7 @@ where
             }
         }
         let flushed = written == out.len() && Pin::new(&mut *io).poll_flush(cx).is_ready();
+        let mut done = false;
         loop {
             if !got_preface {
                 match frame::read_preface(&mut rbuf) {
@@ -146,10 +206,22 @@ where
                     Ok(None) => {}
                 }
             }
+            if let Some(p) = &peer {
+                let negotiated = local.features.contains(Features::ADMISSION)
+                    && p.features.contains(Features::ADMISSION);
+                if negotiated
+                    && matches!(got, Got::Nothing)
+                    && let Err(e) =
+                        read_admission(node, &mut decoder, &mut rbuf, &mut got, &mut replay)
+                {
+                    return Poll::Ready(Err(e));
+                }
+                done = !negotiated || !matches!(got, Got::Nothing);
+            }
             // Keep reading until our own bytes are out too: the peer may be
             // blocked writing frames that follow its SETTINGS.
             let all_written = written == out.len();
-            if peer.is_some() && (all_written || rbuf.len() > HANDSHAKE_READ_LIMIT) {
+            if done && (all_written || rbuf.len() > HANDSHAKE_READ_LIMIT) {
                 break;
             }
             let mut buf = ReadBuf::new(&mut scratch[..]);
@@ -162,33 +234,92 @@ where
                 Poll::Pending => break,
             }
         }
-        match (flushed, peer) {
-            (true, Some(p)) => Poll::Ready(Ok((p, std::mem::take(&mut rbuf)))),
+        match (flushed && done, peer) {
+            (true, Some(p)) => {
+                let got = std::mem::replace(&mut got, Got::Nothing);
+                let mut rest = std::mem::take(&mut replay);
+                rest.extend_from_slice(&rbuf);
+                rbuf.clear();
+                Poll::Ready(Ok((p, rest, got)))
+            }
             _ => Poll::Pending,
         }
     });
     let result = tokio::time::timeout(config.handshake_timeout, exchange).await;
-    let (peer, rbuf) = match result {
+    let (peer, rbuf, got) = match result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
-            release_reserved(&config, reserved);
+            release_reserved(config, reserved);
             return Err(e);
         }
         Err(_) => {
-            release_reserved(&config, reserved);
+            release_reserved(config, reserved);
             return Err(Error::Timeout(TimeoutKind::Handshake));
         }
     };
-    Ok(build(
-        io,
-        role,
-        config,
+    Ok(Exchanged {
         local,
         peer,
         rbuf,
         reserved,
         initial_update,
-    ))
+        got,
+    })
+}
+
+/// Decodes frames after the peer's SETTINGS until the admission frame.
+///
+/// A node's first frame from the client must be HELLO. A client may see
+/// the node's WINDOW\_UPDATE and PING before PLACEMENT, which are kept for
+/// the driver, and a GOAWAY, which refuses admission. Anything else, such
+/// as a stream frame, breaks W-ADM-04.
+fn read_admission(
+    node: bool,
+    decoder: &mut FrameDecoder,
+    rbuf: &mut BytesMut,
+    got: &mut Got,
+    replay: &mut BytesMut,
+) -> Result<(), Error> {
+    let violation = Error::Protocol(ErrorCode::PROTOCOL_ERROR);
+    loop {
+        let frame = match decoder.decode(rbuf) {
+            Ok(Some(f)) => f,
+            Ok(None) => return Ok(()),
+            Err(e) => return Err(Error::Protocol(e.code)),
+        };
+        match (node, frame) {
+            (true, Frame::Hello(h)) => {
+                *got = Got::Hello(h);
+                return Ok(());
+            }
+            (true, _) => return Err(violation),
+            (false, Frame::Placement { release, placement }) => {
+                *got = Got::Placement(PlacementUpdate { placement, release });
+                return Ok(());
+            }
+            (
+                false,
+                Frame::GoAway {
+                    last_stream_id,
+                    code,
+                    ..
+                },
+            ) => {
+                return Err(Error::GoAway {
+                    last_stream_id: last_stream_id.get(),
+                    code,
+                });
+            }
+            (false, f @ Frame::WindowUpdate { .. }) if f.stream().is_zero() => {
+                f.encode(replay).map_err(|_| violation.duplicate())?;
+            }
+            (false, f @ Frame::Ping { .. }) => {
+                f.encode(replay).map_err(|_| violation.duplicate())?;
+            }
+            (false, Frame::Unknown { .. }) => {}
+            (false, _) => return Err(violation),
+        }
+    }
 }
 
 /// The most receive credit one connection reserves from a budget: its window
@@ -204,19 +335,41 @@ fn release_reserved(config: &Config, reserved: usize) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build<T>(
+pub(crate) fn build<T>(
     io: T,
     role: Role,
     config: Config,
-    local: Settings,
-    peer: Settings,
-    rbuf: BytesMut,
-    reserved: usize,
-    initial_update: u32,
+    ex: Exchanged,
+    admission: AdmissionSide,
+    placement: Option<PlacementUpdate>,
 ) -> (Handle, Incoming, Connection<T>) {
+    let Exchanged {
+        local,
+        peer,
+        rbuf,
+        reserved,
+        initial_update,
+        got: _,
+    } = ex;
     let config = Arc::new(config);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    // A node's PLACEMENT is its first frame after admission; a client
+    // publishes the one it read during the handshake.
+    let mut control = VecDeque::new();
+    let (placement_tx, placement_rx) = match (admission, placement) {
+        (AdmissionSide::Node, Some(p)) => {
+            control.push_back(Frame::Placement {
+                release: p.release,
+                placement: p.placement,
+            });
+            (None, None)
+        }
+        (AdmissionSide::Client, first) => {
+            let (tx, rx) = watch::channel(first);
+            (Some(tx), Some(rx))
+        }
+        _ => (None, None),
+    };
     let (state_tx, state_rx) = watch::channel(ConnState::Running);
     let (accept_tx, accept_rx) = mpsc::channel(config.accept_queue);
     let head_opts = HeadOptions {
@@ -232,6 +385,10 @@ fn build<T>(
         next_key: AtomicU64::new(0),
         state: state_rx,
         terminal: Mutex::new(None),
+        peer_goaway: AtomicU32::new(u32::MAX),
+        in_flight: AtomicUsize::new(0),
+        admission,
+        placements: placement_rx,
     });
     let side = match role {
         Role::Server => Side::Server,
@@ -279,7 +436,10 @@ fn build<T>(
         budget_reserved: reserved,
         send_compressed: 0,
         recv_compressed: 0,
-        control: VecDeque::new(),
+        control,
+        admission,
+        placement_tx,
+        shutdown_code: ErrorCode::NO_ERROR,
         last_recv: now,
         keepalive_sent: None,
         ping_counter: 0,
@@ -521,6 +681,10 @@ struct Driver<T> {
     send_compressed: usize,
     recv_compressed: usize,
     control: VecDeque<Frame>,
+    admission: AdmissionSide,
+    placement_tx: Option<watch::Sender<Option<PlacementUpdate>>>,
+    /// The code carried by this side's GOAWAY frames in a graceful shutdown.
+    shutdown_code: ErrorCode,
     last_recv: Instant,
     keepalive_sent: Option<Instant>,
     ping_counter: u64,
@@ -606,6 +770,31 @@ impl<T> Driver<T> {
         self.set_state(ConnState::Closed);
     }
 
+    /// Closes on this side's decision: GOAWAY with `code`, flush for at
+    /// most one second, then close. Unlike [`Self::connection_error`], the
+    /// connection's result is `Ok`: nothing went wrong on the wire.
+    fn close_now(&mut self, code: ErrorCode) {
+        if self.closing.is_some() {
+            return;
+        }
+        self.control.clear();
+        self.control.push_back(Frame::GoAway {
+            last_stream_id: self.ids.last_peer(),
+            code,
+            debug: Bytes::new(),
+        });
+        self.observer.goaway(code, false);
+        self.closing = Some(Closing {
+            result: Ok(()),
+            deadline: Instant::now() + ERROR_FLUSH,
+        });
+        self.fail_everything(|| Error::GoAway {
+            last_stream_id: 0,
+            code,
+        });
+        self.set_state(ConnState::Closed);
+    }
+
     fn set_state(&mut self, state: ConnState) {
         self.state_tx.send_if_modified(|s| {
             let advance = matches!(
@@ -661,7 +850,16 @@ impl<T> Driver<T> {
                     self.reset_stream(id, ErrorCode::CANCEL);
                 }
             }
-            Cmd::Shutdown => self.begin_shutdown(),
+            Cmd::Shutdown(code) => self.begin_shutdown(code),
+            Cmd::Close(code) => self.close_now(code),
+            Cmd::Placement(update) => {
+                if self.closing.is_none() {
+                    self.control.push_back(Frame::Placement {
+                        release: update.release,
+                        placement: update.placement,
+                    });
+                }
+            }
             Cmd::Respond {
                 id,
                 head,
@@ -893,11 +1091,25 @@ impl<T> Driver<T> {
             Frame::WindowUpdate { stream, increment } => {
                 self.on_window_update(stream, increment, now)
             }
-            Frame::Hello(_) | Frame::Placement { .. } | Frame::Unknown { .. } => {
-                // Cluster admission is not negotiated in weft-core alone; a
-                // side that did not set ADMISSION ignores these.
-                self.count_junk(now)
-            }
+            Frame::Hello(_) => match self.admission {
+                // A side that did not negotiate admission ignores HELLO;
+                // after admission, a second HELLO, or one from the node,
+                // is a violation (W-ADM-05).
+                AdmissionSide::None => self.count_junk(now),
+                _ => Err(Fault::Connection(ErrorCode::PROTOCOL_ERROR)),
+            },
+            Frame::Placement { release, placement } => match self.admission {
+                AdmissionSide::None => self.count_junk(now),
+                AdmissionSide::Node => Err(Fault::Connection(ErrorCode::PROTOCOL_ERROR)),
+                AdmissionSide::Client => {
+                    if let Some(tx) = &self.placement_tx {
+                        tx.send_replace(Some(PlacementUpdate { placement, release }));
+                    }
+                    self.useful(now);
+                    Ok(())
+                }
+            },
+            Frame::Unknown { .. } => self.count_junk(now),
         };
         match result {
             Ok(()) => {}
@@ -1462,6 +1674,7 @@ impl<T> Driver<T> {
             return Err(Fault::Connection(ErrorCode::PROTOCOL_ERROR));
         }
         self.observer.goaway(code, true);
+        self.shared.peer_goaway.store(code.0, Ordering::Relaxed);
         self.goaway_recv = Some(last);
         self.set_state(ConnState::Draining);
         self.observer.draining();
@@ -1646,17 +1859,18 @@ impl<T> Driver<T> {
 
     // ================================================================ shutdown
 
-    fn begin_shutdown(&mut self) {
+    fn begin_shutdown(&mut self, code: ErrorCode) {
         if self.goaway_sent.is_some() || self.closing.is_some() {
             return;
         }
         let now = Instant::now();
+        self.shutdown_code = code;
         self.ping_counter += 1;
         let mut payload = self.ping_counter.to_be_bytes();
         payload[0] = PING_SHUTDOWN;
         self.control.push_back(Frame::GoAway {
             last_stream_id: StreamId::MAX,
-            code: ErrorCode::NO_ERROR,
+            code,
             debug: Bytes::new(),
         });
         self.control.push_back(Frame::Ping {
@@ -1667,7 +1881,7 @@ impl<T> Driver<T> {
             deadline: now + self.config.goaway_notice_timeout,
             payload,
         });
-        self.observer.goaway(ErrorCode::NO_ERROR, false);
+        self.observer.goaway(code, false);
         self.observer.draining();
         self.set_state(ConnState::Draining);
         for (open, _) in std::mem::take(&mut self.pending) {
@@ -1682,7 +1896,7 @@ impl<T> Driver<T> {
         let last = self.ids.last_peer();
         self.control.push_back(Frame::GoAway {
             last_stream_id: last,
-            code: ErrorCode::NO_ERROR,
+            code: self.shutdown_code,
             debug: Bytes::new(),
         });
         self.goaway_sent = Some(GoawaySent::Final { last });
@@ -1963,7 +2177,7 @@ impl<T> Driver<T> {
                 Error::Closed { retryable: true },
                 Some(open.parts),
             )));
-            self.begin_shutdown();
+            self.begin_shutdown(ErrorCode::NO_ERROR);
             return;
         };
         let zstd = if open.head.end_stream || open.head.tunnel {
@@ -2027,7 +2241,7 @@ impl<T> Driver<T> {
         self.local_open += 1;
         self.observer.stream_opened(true);
         if self.ids.should_retire() {
-            self.begin_shutdown();
+            self.begin_shutdown(ErrorCode::NO_ERROR);
         }
     }
 
@@ -2265,6 +2479,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Driver<T> {
             self.queue_window_updates();
             self.fill_write_buffer();
             progress |= self.poll_write(cx);
+            self.shared
+                .in_flight
+                .store(self.local_open + self.pending.len(), Ordering::Relaxed);
             if self.check_done() {
                 let clean = matches!(
                     self.closing.as_ref().map(|c| &c.result),

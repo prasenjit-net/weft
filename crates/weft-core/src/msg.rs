@@ -77,7 +77,12 @@ pub(crate) enum Cmd {
     CancelOpen {
         key: u64,
     },
-    Shutdown,
+    /// Two-phase GOAWAY carrying this code.
+    Shutdown(ErrorCode),
+    /// GOAWAY with this code at once, then close.
+    Close(ErrorCode),
+    /// A PLACEMENT frame (node side of cluster admission).
+    Placement(crate::admission::PlacementUpdate),
     // ---- from Responder
     Respond {
         id: StreamId,

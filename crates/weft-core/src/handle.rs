@@ -2,7 +2,7 @@
 //! `Responder` for receiving them (DESIGN.md section 9).
 
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
@@ -16,6 +16,7 @@ use weft_proto::head::{self, BodyCodec, HeadKind, HeadOptions};
 use weft_proto::settings::{Features, Settings};
 use weft_proto::{ErrorCode, StreamId};
 
+use crate::admission::PlacementUpdate;
 use crate::body::RecvBody;
 use crate::config::Config;
 use crate::error::{BoxError, Error, SendError};
@@ -41,6 +42,26 @@ pub(crate) struct Shared {
     pub(crate) next_key: AtomicU64,
     pub(crate) state: watch::Receiver<ConnState>,
     pub(crate) terminal: Mutex<Option<Error>>,
+    /// The code of the last GOAWAY received; `u32::MAX` before any.
+    pub(crate) peer_goaway: AtomicU32,
+    /// Streams this side opened that are still open, plus requests waiting
+    /// for a stream slot. Updated by the driver after each turn.
+    pub(crate) in_flight: AtomicUsize,
+    /// This side's part in cluster admission.
+    pub(crate) admission: AdmissionSide,
+    /// Placements received (client side of admission only).
+    pub(crate) placements: Option<watch::Receiver<Option<PlacementUpdate>>>,
+}
+
+/// Which side of cluster admission a connection took (DESIGN.md section 11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdmissionSide {
+    /// Admission was not negotiated.
+    None,
+    /// This side sent HELLO and receives PLACEMENT.
+    Client,
+    /// This side admitted the peer and sends PLACEMENT.
+    Node,
 }
 
 impl Shared {
@@ -258,7 +279,62 @@ impl Handle {
 
     /// Starts a graceful shutdown: two-phase GOAWAY, drain, then close.
     pub fn graceful_shutdown(&self) {
-        let _ = self.shared.cmd.send(Cmd::Shutdown);
+        self.graceful_shutdown_with(ErrorCode::NO_ERROR);
+    }
+
+    /// Like [`Handle::graceful_shutdown`], with `code` in both GOAWAY
+    /// frames, so the peer learns why (for example `SESSION_DISPLACED`).
+    /// Streams in flight still finish.
+    pub fn graceful_shutdown_with(&self, code: ErrorCode) {
+        let _ = self.shared.cmd.send(Cmd::Shutdown(code));
+    }
+
+    /// Closes at once: GOAWAY with `code`, a short flush, then the
+    /// transport closes and every stream fails. For revoked credentials and
+    /// other cases where nothing more may be served.
+    pub fn close(&self, code: ErrorCode) {
+        let _ = self.shared.cmd.send(Cmd::Close(code));
+    }
+
+    /// The code of the last GOAWAY the peer sent, if any.
+    pub fn peer_goaway_code(&self) -> Option<ErrorCode> {
+        match self.shared.peer_goaway.load(Ordering::Relaxed) {
+            u32::MAX => None,
+            code => Some(ErrorCode(code)),
+        }
+    }
+
+    /// Requests from this side still in flight: streams it opened that
+    /// have not closed, plus requests waiting for a stream slot. Updated
+    /// each time the driver runs, so it may lag by one turn.
+    pub fn in_flight(&self) -> usize {
+        self.shared.in_flight.load(Ordering::Relaxed)
+    }
+
+    /// Sends a fresh PLACEMENT (DESIGN.md section 11). Only on a connection
+    /// returned by [`PendingAdmission::admit`](crate::admission::PendingAdmission::admit).
+    pub fn send_placement(&self, update: PlacementUpdate) -> Result<(), Error> {
+        if self.shared.admission != AdmissionSide::Node {
+            return Err(Error::Unsupported(
+                "PLACEMENT is sent only on a connection this side admitted",
+            ));
+        }
+        update
+            .placement
+            .validate()
+            .map_err(|e| Error::InvalidMessage(e.reason))?;
+        self.shared
+            .cmd
+            .send(Cmd::Placement(update))
+            .map_err(|_| Error::Closed { retryable: false })
+    }
+
+    /// The latest PLACEMENT the node sent, as a watch that changes with
+    /// every new one. Only on a connection from
+    /// [`admission::connect`](crate::admission::connect) where the node
+    /// took part in admission.
+    pub fn placements(&self) -> Option<watch::Receiver<Option<PlacementUpdate>>> {
+        self.shared.placements.clone()
     }
 
     /// Resolves as soon as either side starts a graceful shutdown, or the

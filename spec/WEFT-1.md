@@ -99,12 +99,16 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-ERR-01 | Error codes are 0 `NO_ERROR`, 1 `PROTOCOL_ERROR`, 2 `INTERNAL_ERROR`, 3 `FLOW_CONTROL_ERROR`, 4 `STREAM_CLOSED`, 5 `FRAME_SIZE_ERROR`, 6 `REFUSED_STREAM`, 7 `CANCEL`, 8 `COMPRESSION_ERROR`, 9 `HEAD_TOO_LARGE`, 10 `ENHANCE_YOUR_CALM`, 11 `TUNNEL_ERROR`, 12 `UNSUPPORTED`, 13 `ADMISSION_FAILED`, 14 `SESSION_DISPLACED`. | 5 | `error.rs` |
 | W-ERR-02 | An unknown error code is not a protocol violation; the receiver treats it like `INTERNAL_ERROR`. | 5 | `error.rs` |
 
-## Cluster admission payloads (ADM)
+## Cluster admission (ADM)
 
 | ID | Rule | DESIGN.md | Checked by |
 | --- | --- | --- | --- |
 | W-ADM-01 | HELLO and PLACEMENT fields MUST fill the payload exactly; a short or long payload is a connection error (`FRAME_SIZE_ERROR`). | 11 | `admission.rs`, `tests/properties.rs` |
 | W-ADM-02 | Field ranges: HELLO `max_connections` at least 1, `client_id` 1 to 255 bytes of UTF-8, join token at most 512 bytes. PLACEMENT join token 1 to 512 bytes, at most 32 entries, entry strings UTF-8, `connections` 1 to 8. A violation is a connection error (`PROTOCOL_ERROR`). | 11 | `admission.rs` |
+| W-ADM-03 | Admission runs only when both peers set `FEATURES.ADMISSION`. The client's first frame after its SETTINGS MUST be HELLO, sent without waiting for the node's SETTINGS; a node that negotiated admission and reads any other frame first closes the connection (`PROTOCOL_ERROR`). A node that did not set `ADMISSION` ignores HELLO, and the connection runs without placement. | 11 | `weft-core` `tests/admission.rs` |
+| W-ADM-04 | Neither side opens a stream before admission completes: the node until it has sent PLACEMENT, the client until it has received it. Before PLACEMENT the node MAY send WINDOW\_UPDATE on stream 0, PING, and GOAWAY; any other frame is a connection error (`PROTOCOL_ERROR`). Admission MUST complete within the handshake timeout. | 11 | `weft-core` `tests/admission.rs` |
+| W-ADM-05 | After admission, a second HELLO, a HELLO sent by the node, or a PLACEMENT sent by the client is a connection error (`PROTOCOL_ERROR`). A side that did not negotiate admission ignores both frame types. | 11 | `weft-core` `tests/admission.rs` |
+| W-ADM-06 | A node refuses admission with GOAWAY: `ADMISSION_FAILED` when the client must authenticate again (refused by the `Admit` hook, revoked, an unknown HELLO version, or over its connection caps), `ENHANCE_YOUR_CALM` when the client should back off (admission rate or memory). | 11 | `weft-core` `tests/admission.rs`, `weft-cluster` `tests/admission.rs` |
 
 ## HPACK (HPACK)
 

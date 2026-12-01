@@ -59,6 +59,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod admission;
 mod body;
 mod budget;
 pub mod config;
