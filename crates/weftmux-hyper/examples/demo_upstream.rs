@@ -4,9 +4,15 @@
 //! ```sh
 //! cargo run -p weftmux-hyper --example demo_upstream   # UPSTREAM_LISTEN, default 127.0.0.1:3000
 //! ```
+//!
+//! Prints one access-log line per request. The peer is the tunnel client's
+//! pooled connection, not the browser: the browser only ever talks to the
+//! reverse server. `id=` is the `x-request-id` the reverse server added.
 #![allow(clippy::print_stdout)]
 
 use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::time::Instant;
 
 use base64::Engine;
 use bytes::Bytes;
@@ -19,6 +25,34 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+/// Runs `app` and prints an access-log line, timed to the response head:
+/// `access <peer> "<method> <path> <version>" <status> <time> id=<id>`.
+async fn logged(
+    peer: SocketAddr,
+    req: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let start = Instant::now();
+    let line = format!(
+        "\"{} {} {:?}\"",
+        req.method(),
+        req.uri().path_and_query().map_or("/", |p| p.as_str()),
+        req.version()
+    );
+    let id = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_owned();
+    let res = app(req).await?;
+    println!(
+        "access {peer} {line} {} {:.1?} id={id}",
+        res.status().as_u16(),
+        start.elapsed()
+    );
+    Ok(res)
+}
 
 async fn app(req: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
     let path = req.uri().path().to_owned();
@@ -116,10 +150,10 @@ async fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind(&addr).await?;
     println!("demo upstream on http://{addr}");
     loop {
-        let (tcp, _) = listener.accept().await?;
+        let (tcp, peer) = listener.accept().await?;
         tokio::spawn(async move {
             let _ = hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(tcp), service_fn(app))
+                .serve_connection(TokioIo::new(tcp), service_fn(move |req| logged(peer, req)))
                 .with_upgrades()
                 .await;
         });
