@@ -29,7 +29,12 @@ weft-proto = { workspace = true }
 http-body-util.workspace = true
 proptest.workspace = true
 peak_alloc.workspace = true
+criterion = { workspace = true, features = ["async_tokio"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
+
+[[bench]]
+name = "connection"
+harness = false
 
 [lints]
 workspace = true

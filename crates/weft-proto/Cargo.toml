@@ -22,6 +22,11 @@ zstd = ["dep:zstd"]
 [dev-dependencies]
 proptest.workspace = true
 regex = "1"
+criterion.workspace = true
+
+[[bench]]
+name = "codec"
+harness = false
 
 [lints]
 workspace = true

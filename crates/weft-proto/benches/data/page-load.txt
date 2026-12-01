@@ -1,0 +1,285 @@
+# Header sets of one browser page load, as a Weft edge would forward them:
+# the document, its subresources, and API calls, with their responses.
+# Representative values written for this benchmark, not captured traffic.
+# A block starts with "> request" or "< response"; blank lines separate.
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: document
+sec-fetch-mode: navigate
+sec-fetch-site: none
+sec-fetch-user: ?1
+upgrade-insecure-requests: 1
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+
+< response
+:status: 200
+content-type: text/html; charset=utf-8
+cache-control: private, no-cache
+date: Mon, 30 Nov 2026 18:04:11 GMT
+server: origin
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+content-security-policy: default-src 'self'; img-src 'self' https://cdn.example.com; script-src 'self' 'nonce-r4nd0m'; style-src 'self' 'unsafe-inline'
+x-content-type-options: nosniff
+x-frame-options: DENY
+referrer-policy: strict-origin-when-cross-origin
+vary: Accept-Encoding, Cookie
+set-cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; Path=/; HttpOnly; Secure; SameSite=Lax
+x-request-id: 7c1e9a4b-2f3d-4e5a-8b6c-0d1e2f3a4b5c
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /static/css/main.8f3a1c.css
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: text/css,*/*;q=0.1
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+referer: https://shop.example.com/
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: style
+sec-fetch-mode: no-cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-1a2b3c4d5e6f7081-01
+
+< response
+:status: 200
+content-type: text/css
+cache-control: public, max-age=31536000, immutable
+date: Mon, 30 Nov 2026 18:04:11 GMT
+server: origin
+etag: "8f3a1c-19a2"
+last-modified: Fri, 27 Nov 2026 09:12:44 GMT
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+vary: Accept-Encoding
+x-request-id: 1d2e3f4a-5b6c-4d7e-8f90-a1b2c3d4e5f6
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /static/js/app.c41d9e.js
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: */*
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+referer: https://shop.example.com/
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: script
+sec-fetch-mode: no-cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-2b3c4d5e6f708192-01
+
+< response
+:status: 200
+content-type: application/javascript
+cache-control: public, max-age=31536000, immutable
+date: Mon, 30 Nov 2026 18:04:11 GMT
+server: origin
+etag: "c41d9e-5f10a"
+last-modified: Fri, 27 Nov 2026 09:12:44 GMT
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+vary: Accept-Encoding
+x-request-id: 2e3f4a5b-6c7d-4e8f-90a1-b2c3d4e5f607
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /static/img/hero-1280.avif
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+referer: https://shop.example.com/
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: image
+sec-fetch-mode: no-cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-3c4d5e6f708192a3-01
+
+< response
+:status: 200
+content-type: image/avif
+content-length: 84211
+cache-control: public, max-age=31536000, immutable
+date: Mon, 30 Nov 2026 18:04:12 GMT
+server: origin
+etag: "hero-1280-v3"
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+x-request-id: 3f4a5b6c-7d8e-4f90-a1b2-c3d4e5f60718
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /api/v2/cart?include=items,totals
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: application/json
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+referer: https://shop.example.com/
+authorization: Bearer eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTgyMTMiLCJleHAiOjE3OTk5OTk5OTl9.c2lnbmF0dXJlLXBsYWNlaG9sZGVy
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: empty
+sec-fetch-mode: cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-4d5e6f708192a3b4-01
+
+< response
+:status: 200
+content-type: application/json
+cache-control: no-store
+date: Mon, 30 Nov 2026 18:04:12 GMT
+server: origin
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+vary: Accept-Encoding, Authorization
+x-ratelimit-limit: 600
+x-ratelimit-remaining: 597
+x-ratelimit-reset: 42
+x-request-id: 4a5b6c7d-8e9f-4a01-b2c3-d4e5f6071829
+
+> request
+:method: POST
+:scheme: https
+:authority: shop.example.com
+:path: /api/v2/cart/items
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: application/json
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+content-type: application/json
+content-length: 58
+origin: https://shop.example.com
+referer: https://shop.example.com/product/aurora-lamp
+authorization: Bearer eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTgyMTMiLCJleHAiOjE3OTk5OTk5OTl9.c2lnbmF0dXJlLXBsYWNlaG9sZGVy
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+x-csrf-token: 9b8a7c6d5e4f3a2b1c0d
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: empty
+sec-fetch-mode: cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-5e6f708192a3b4c5-01
+
+< response
+:status: 201
+content-type: application/json
+location: /api/v2/cart/items/77120
+cache-control: no-store
+date: Mon, 30 Nov 2026 18:04:15 GMT
+server: origin
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+vary: Accept-Encoding, Authorization
+x-ratelimit-limit: 600
+x-ratelimit-remaining: 596
+x-ratelimit-reset: 39
+x-request-id: 5b6c7d8e-9fa0-4b12-c3d4-e5f60718293a
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /api/v2/recommendations?for=aurora-lamp&limit=12
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: application/json
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+referer: https://shop.example.com/product/aurora-lamp
+authorization: Bearer eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTgyMTMiLCJleHAiOjE3OTk5OTk5OTl9.c2lnbmF0dXJlLXBsYWNlaG9sZGVy
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: empty
+sec-fetch-mode: cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-6f708192a3b4c5d6-01
+
+< response
+:status: 200
+content-type: application/json
+cache-control: private, max-age=60
+date: Mon, 30 Nov 2026 18:04:15 GMT
+server: origin
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-content-type-options: nosniff
+vary: Accept-Encoding, Authorization
+x-ratelimit-limit: 600
+x-ratelimit-remaining: 595
+x-ratelimit-reset: 39
+x-request-id: 6c7d8e9f-a0b1-4c23-d4e5-f60718293a4b
+
+> request
+:method: GET
+:scheme: https
+:authority: shop.example.com
+:path: /static/img/products/aurora-lamp-480.webp
+user-agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+accept: image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8
+accept-language: en-US,en;q=0.9
+accept-encoding: gzip, deflate, br, zstd
+referer: https://shop.example.com/product/aurora-lamp
+cookie: session=3f9a1c2e7b8d4a6f9e0c1b2a3d4e5f60; theme=dark; consent=analytics%3Dtrue%26ads%3Dfalse
+sec-ch-ua: "Chromium";v="131", "Not_A Brand";v="24"
+sec-ch-ua-mobile: ?0
+sec-ch-ua-platform: "macOS"
+sec-fetch-dest: image
+sec-fetch-mode: no-cors
+sec-fetch-site: same-origin
+x-forwarded-for: 203.0.113.42
+x-forwarded-proto: https
+traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-708192a3b4c5d6e7-01
+
+< response
+:status: 304
+cache-control: public, max-age=31536000, immutable
+date: Mon, 30 Nov 2026 18:04:16 GMT
+server: origin
+etag: "aurora-lamp-480-v2"
+strict-transport-security: max-age=63072000; includeSubDomains; preload
+x-request-id: 708192a3-b4c5-4d6e-f708-192a3b4c5d6e
