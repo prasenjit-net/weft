@@ -1061,11 +1061,11 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "weft-cluster"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "weft-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "weft-hyper"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64",
  "bytes",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "weft-proto"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",

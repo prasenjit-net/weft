@@ -6,10 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
 
 [dependencies]
-weft-core = { path = "../weft-core" }
+weft-core = { path = "../weft-core", version = "0.1.0" }
 bytes.workspace = true
 http.workspace = true
 http-body.workspace = true

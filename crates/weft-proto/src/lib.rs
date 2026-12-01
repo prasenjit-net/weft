@@ -46,3 +46,8 @@ mod validate;
 pub use error::{Error, ErrorCode, Result, Scope};
 pub use frame::{Decoder as FrameDecoder, Frame, FrameHeader, HeadersPrefix, StreamId};
 pub use settings::{BodyCodecs, Features, Settings};
+
+/// The README's examples, compiled as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

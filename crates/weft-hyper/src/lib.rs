@@ -51,3 +51,8 @@ pub(crate) fn upgrade_token(headers: &http::HeaderMap) -> Option<String> {
     let value = headers.get(http::header::UPGRADE)?.to_str().ok()?;
     Some(value.split(',').next()?.trim().to_owned()).filter(|t| !t.is_empty())
 }
+
+/// The README's examples, compiled as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
