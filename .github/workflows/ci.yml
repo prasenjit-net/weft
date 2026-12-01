@@ -66,6 +66,8 @@ jobs:
           WEFT_CHAOS_SEEDS: "200"
       - name: weft-core without zstd
         run: cargo test -p weft-core --no-default-features
+      - name: weft-cluster without gossip
+        run: cargo test -p weft-cluster --no-default-features
 
   layering:
     name: weft-proto stays runtime-free
