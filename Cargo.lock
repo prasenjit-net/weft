@@ -1228,12 +1228,16 @@ dependencies = [
  "bytes",
  "chitchat",
  "hmac",
+ "http",
+ "http-body",
  "http-body-util",
  "rand",
  "sha2",
  "thiserror",
  "tokio",
  "tracing",
+ "weft-core",
+ "weft-proto",
 ]
 
 [[package]]

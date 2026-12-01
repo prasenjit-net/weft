@@ -12,7 +12,11 @@ categories.workspace = true
 publish = false
 
 [dependencies]
+weft-core = { path = "../weft-core", version = "0.1.0" }
+weft-proto.workspace = true
 bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "sync", "time", "rt", "macros", "net"] }
 tracing.workspace = true
@@ -22,10 +26,12 @@ rand.workspace = true
 chitchat = { workspace = true, optional = true }
 
 [features]
-default = ["gossip"]
+default = ["gossip", "zstd"]
 # Membership over UDP gossip with chitchat. Without it, bring your own
 # `Membership` (DESIGN.md section 11).
 gossip = ["dep:chitchat"]
+# Body compression on client connections.
+zstd = ["weft-core/zstd"]
 
 [dev-dependencies]
 http-body-util.workspace = true
