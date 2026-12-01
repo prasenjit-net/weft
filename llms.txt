@@ -7,7 +7,7 @@
 - The core API: `let (handle, incoming, connection) = handshake(io, Role::Server | Role::Client, Config::default()).await?; tokio::spawn(connection);`, then `handle.send_request(req)` to send and `incoming.next()` → `Inbound { request, responder }` to answer.
 - The library does not authenticate peers (use TLS with client certificates) and `weftmux-core` does not reconnect (loop on dial + `handshake`; `handle.draining()` says when).
 
-Paths below are relative to the repository root, https://github.com/prasenjit-net/weft. The code in docs/llm/recipes.md is compiled and run against the crates.
+Paths below are relative to the repository root, https://github.com/prasenjit-net/weftmux. The code in docs/llm/recipes.md is compiled and run against the crates.
 
 ## Guides
 
