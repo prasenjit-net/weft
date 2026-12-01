@@ -9,11 +9,9 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
-# Not published with the 0.1.0 core crates; see CHANGELOG.md.
-publish = false
 
 [dependencies]
-weftmux-core = { path = "../weftmux-core", version = "0.1.0" }
+weftmux-core = { workspace = true }
 weftmux-proto.workspace = true
 bytes.workspace = true
 http.workspace = true

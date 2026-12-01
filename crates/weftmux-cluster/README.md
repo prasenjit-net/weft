@@ -72,7 +72,7 @@ async fn run_client() -> Result<(), Box<dyn std::error::Error>> {
 
 The `cluster_node` and `cluster_client` examples run a three-node cluster on localhost.
 
-**Status.** Implemented and tested in one process with a simulated network (DESIGN.md section 12, "Cluster"), but not yet released: `weftmux-cluster` is not part of the 0.1.0 release of the core crates.
+**Status.** A pre-release (`0.1.0-alpha.1`): implemented and tested in one process with a simulated network (DESIGN.md section 12, "Cluster"), but not yet run in a real deployment.
 
 ## License
 

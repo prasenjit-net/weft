@@ -1451,6 +1451,8 @@ impl<T> Driver<T> {
                 s.recv_compressed = true;
                 self.recv_compressed += 1;
             }
+            // Without zstd, BodyParams has no other fields to carry over.
+            #[cfg_attr(not(feature = "zstd"), allow(clippy::needless_update))]
             let params = if no_body {
                 BodyParams {
                     content_length: None,

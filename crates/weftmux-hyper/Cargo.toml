@@ -11,7 +11,7 @@ categories.workspace = true
 readme = "README.md"
 
 [dependencies]
-weftmux-core = { path = "../weftmux-core", version = "0.1.0" }
+weftmux-core = { workspace = true, features = ["zstd"] }
 bytes.workspace = true
 http.workspace = true
 http-body.workspace = true

@@ -6,17 +6,19 @@ weftmux implements `WEFT/1` (Weft for short), a protocol that carries HTTP messa
 - [spec/WEFT-1.md](spec/WEFT-1.md): the normative rules, with the IDs that tests cite.
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): the five implementation phases.
 - [CHANGELOG.md](CHANGELOG.md) and [BENCHMARKS.md](BENCHMARKS.md): what each release contains, and the recorded performance baseline.
+- [RELEASING.md](RELEASING.md): how a release is cut and published.
 
 ## Status
 
-All five phases are implemented. The core crates (`weftmux-proto`, `weftmux-core`, `weftmux-hyper`) are hardened and versioned 0.1.0, ready to publish. `weftmux-cluster` is implemented and tested in one process with a simulated network, and is not part of the 0.1.0 release.
+All five phases are implemented. Every crate is published on crates.io as `0.1.0-alpha.1`, a pre-release of 0.1.0. The core crates (`weftmux-proto`, `weftmux-core`, `weftmux-hyper`) meet the 0.1.0 release bar; `weftmux-cluster` is tested in one process with a simulated network.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
-| `weftmux-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | 0.1.0 |
-| `weftmux-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | 0.1.0 |
-| `weftmux-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | 0.1.0 |
-| `weftmux-cluster` | `Node` (admission, placement, join tokens, revocation, peer links, forwarding), `ClientPool`, `Membership` over `chitchat` gossip | Unreleased |
+| `weftmux` | The umbrella crate: re-exports the others, with features `hyper`, `cluster`, and `gossip` | 0.1.0-alpha.1 |
+| `weftmux-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | 0.1.0-alpha.1 |
+| `weftmux-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | 0.1.0-alpha.1 |
+| `weftmux-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | 0.1.0-alpha.1 |
+| `weftmux-cluster` | `Node` (admission, placement, join tokens, revocation, peer links, forwarding), `ClientPool`, `Membership` over `chitchat` gossip | 0.1.0-alpha.1 |
 
 ## Trying it
 

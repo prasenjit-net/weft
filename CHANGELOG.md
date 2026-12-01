@@ -2,9 +2,13 @@
 
 All notable changes to the weftmux crates. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates follow [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may break the API.
 
+## [0.1.0-alpha.1] - 2026-12-01
+
+A pre-release of the code that becomes 0.1.0, published to claim the crate names: `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`, and `weftmux`, a new umbrella crate that re-exports the others (the cluster behind the `cluster` and `gossip` features). Everything listed under 0.1.0 below is included, and `weftmux-cluster` as described there. The API may still change before 0.1.0.
+
 ## [0.1.0] - unreleased
 
-The first release of `weftmux-proto`, `weftmux-core`, and `weftmux-hyper`, implementing `WEFT/1` as specified in DESIGN.md v0.4.3 and `spec/WEFT-1.md`. The crates were renamed from `weft-*` to `weftmux-*` before publishing, because `weft-core` and `weft` are other projects' crates; the protocol keeps the name `WEFT/1`. `weftmux-cluster` is not part of this release.
+The first release of `weftmux-proto`, `weftmux-core`, and `weftmux-hyper`, implementing `WEFT/1` as specified in DESIGN.md v0.4.3 and `spec/WEFT-1.md`. The crates were renamed from `weft-*` to `weftmux-*` before publishing, because `weft-core` and `weft` are other projects' crates; the protocol keeps the name `WEFT/1`. `weftmux-cluster` is published with it as a pre-release only.
 
 ### weftmux-proto
 
