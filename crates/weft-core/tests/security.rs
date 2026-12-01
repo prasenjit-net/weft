@@ -6,8 +6,9 @@
 //! one measurement never sees another test's allocations. Peaks are printed;
 //! run with `--nocapture` to see them.
 
-#![allow(clippy::print_stderr)] // reports measured peaks
-// The compressed-body attacks need zstd; without it their helpers go unused.
+// Peaks are reported on stderr. The compressed-body attacks need zstd;
+// without it their helpers go unused.
+#![allow(clippy::print_stderr)]
 #![cfg_attr(not(feature = "zstd"), allow(unused_imports))]
 
 mod common;
