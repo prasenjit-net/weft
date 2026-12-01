@@ -6,6 +6,8 @@ members = [
     "crates/weftmux-hyper",
     "crates/weftmux-cluster",
     "crates/weftmux",
+    # Unpublished: compiles and runs the code in docs/llm/ as doctests.
+    "docs/llm/check",
 ]
 # cargo-fuzz builds `fuzz/` as its own workspace.
 exclude = ["fuzz"]

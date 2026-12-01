@@ -31,4 +31,6 @@ async fn edge(origin: TcpStream, browsers: TcpListener) -> Result<(), Box<dyn st
 
 The repository's `examples/` directory has a runnable edge (`reverse_server`), origin (`tunnel_client`), and demo upstream.
 
+AI coding agents: see [llms.txt](https://github.com/prasenjit-net/weft/blob/main/llms.txt) for guides, recipes, and an API reference.
+
 Licensed under either of Apache License 2.0 or MIT, at your option.
