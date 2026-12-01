@@ -19,11 +19,18 @@
 //! peer port, and an `Admit` hook that checks credentials (DESIGN.md
 //! sections 10 and 11). Here the dialing node sends its ID in one line
 //! before Weft starts, standing in for the identity mTLS would verify.
+//!
+//! Each browser request prints one access-log line on the node that took
+//! it, timed to the response head, with its route and, when it fails, the
+//! cluster's error. The node gives the request an `x-request-id` (kept if
+//! the browser sent one) that `cluster_client` prints too. Stop the node a
+//! client is on and the same curl still answers 200, through another node.
 #![allow(clippy::print_stdout, missing_docs)]
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http_body_util::{Either, Full};
@@ -55,6 +62,23 @@ impl Admit for DemoAdmit {
 
 fn local(port: u16) -> SocketAddr {
     ([127, 0, 0, 1], port).into()
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// The request's `x-request-id`, set to `<node>-<n>` if it has none.
+fn request_id<B>(node: &str, req: &mut hyper::Request<B>) -> String {
+    if let Some(id) = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+    {
+        return id.to_owned();
+    }
+    let id = format!("{node}-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    let value = http::HeaderValue::from_str(&id).expect("node IDs are valid header values");
+    req.headers_mut().insert("x-request-id", value);
+    id
 }
 
 #[tokio::main]
@@ -120,12 +144,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let browsers = TcpListener::bind(local(8000 + i)).await?;
     loop {
-        let (tcp, _) = browsers.accept().await?;
+        let (tcp, peer) = browsers.accept().await?;
         let node = node.clone();
+        let me = id.clone();
         tokio::spawn(async move {
-            let service = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+            // Prints `access <browser> "<method> <path> <version>" route=<route>
+            // <status> <time> id=<id>`, plus `error="..."` when it fails.
+            let service = service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
                 let node = node.clone();
+                let me = me.clone();
                 async move {
+                    let start = Instant::now();
+                    let request_id = request_id(&me, &mut req);
+                    let line = format!(
+                        "\"{} {} {:?}\"",
+                        req.method(),
+                        req.uri().path_and_query().map_or("/", |p| p.as_str()),
+                        req.version()
+                    );
                     let route = req
                         .uri()
                         .path()
@@ -133,16 +169,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .nth(1)
                         .unwrap_or_default()
                         .to_owned();
-                    let res = match node.send_request(&RouteKey::from(route), req).await {
-                        Ok(res) => res.map(Either::Left),
-                        Err(e) => {
-                            let mut res = hyper::Response::new(Either::Right(Full::new(
-                                Bytes::from(format!("{e}\n")),
-                            )));
-                            *res.status_mut() = e.status();
-                            res
-                        }
-                    };
+                    let (res, error) =
+                        match node.send_request(&RouteKey::from(route.clone()), req).await {
+                            Ok(res) => (res.map(Either::Left), String::new()),
+                            Err(e) => {
+                                let mut res = hyper::Response::new(Either::Right(Full::new(
+                                    Bytes::from(format!("{e}\n")),
+                                )));
+                                *res.status_mut() = e.status();
+                                (res, format!(" error=\"{e}\""))
+                            }
+                        };
+                    println!(
+                        "access {peer} {line} route={route} {} {:.1?} id={request_id}{error}",
+                        res.status().as_u16(),
+                        start.elapsed()
+                    );
                     Ok::<_, Infallible>(res)
                 }
             });

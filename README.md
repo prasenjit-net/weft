@@ -32,6 +32,16 @@ cargo run -p weftmux-hyper --example tunnel_client    # dials :7000, proxies to 
 
 Then `curl http://127.0.0.1:8080/hello`, or open a WebSocket to `ws://127.0.0.1:8080/ws`, which the demo upstream echoes. The requests travel over the one connection the tunnel client dialed out.
 
+Each terminal prints an access log. The reverse server gives every request an `x-request-id`, so one request can be followed through all three:
+
+```text
+reverse_server  access 127.0.0.1:51670 "GET /hello HTTP/1.1" 200 1.7ms id=1
+tunnel_client   access stream 1 "GET /hello" done in 1.1ms id=1
+demo_upstream   access 127.0.0.1:51671 "GET /hello HTTP/1.1" 200 11.1µs id=1
+```
+
+The tunnel client's stream number goes up with each request on the same connection. A WebSocket is logged as `101` at the edge and as `tunnel closed after …` by the tunnel client.
+
 A three-node cluster, in five terminals:
 
 ```sh
@@ -40,7 +50,7 @@ cargo run -p weftmux-cluster --example cluster_client -- demo/1
 curl http://127.0.0.1:8002/demo/hello                    # any node: 8001 to 8003
 ```
 
-The client connects through node 1, then to its placement. Stop a node and it stays reachable through the others.
+The client connects through node 1, then to its placement. Stop a node and it stays reachable through the others. The node that took the request logs it with its route (`access … "GET /demo/hello HTTP/1.1" route=demo 200 0.9ms id=node-2-1`), and the client logs the same `id` with the stream the request arrived on.
 
 ## Building and testing
 
