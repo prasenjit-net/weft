@@ -1,0 +1,34 @@
+# weftmux
+
+> Rust crates implementing WEFT/1: HTTP requests and responses carried over one persistent, multiplexed, zstd-compressed connection (TCP, TLS, or any byte stream). The main use is a reverse tunnel: a service behind NAT dials out to a public edge, and the edge sends browser requests, WebSockets included, back down that connection. An optional cluster layer spreads clients across several edge nodes and forwards requests between them.
+
+- Version `0.1.0-alpha.1` (pre-release: depend on it with that exact string). Rust 1.88+, edition 2024, tokio only. MIT OR Apache-2.0.
+- Crates: `weftmux-core` (the connection), `weftmux-hyper` (hyper glue: `Forwarder` at the edge, `UpstreamProxy` / `serve` at the origin), `weftmux-cluster` (multi-node), `weftmux-proto` (sans-IO codecs), and `weftmux` (an umbrella crate re-exporting the others behind features `hyper`, `cluster`, `gossip`).
+- The core API: `let (handle, incoming, connection) = handshake(io, Role::Server | Role::Client, Config::default()).await?; tokio::spawn(connection);`, then `handle.send_request(req)` to send and `incoming.next()` → `Inbound { request, responder }` to answer.
+- The library does not authenticate peers (use TLS with client certificates) and `weftmux-core` does not reconnect (loop on dial + `handshake`; `handle.draining()` says when).
+
+Paths below are relative to the repository root, https://github.com/prasenjit-net/weft. The code in docs/llm/recipes.md is compiled and run against the crates.
+
+## Guides
+
+- [Concepts](docs/llm/concepts.md): what the library is, crate choice, roles, the three handshake values, lifecycle, HTTP mapping, glossary. Read first.
+- [Recipes](docs/llm/recipes.md): complete programs. Edge server, origin agent, axum/tower app over a tunnel, retries, trailers and 103, tunnels, config and metrics, and an in-process cluster.
+- [Rules, pitfalls, and troubleshooting](docs/llm/pitfalls.md): rules that must hold, mistakes that compile but misbehave, every error variant with what to do, and how to test.
+
+## API reference
+
+- [weftmux-core](docs/llm/core.md): `handshake`, `Handle`, `Incoming`/`Inbound`/`Responder`, `RecvBody`, `ReplayBody`/`Rewind`, `Tunnel`, `ext`, `Config` (every field and default), `MemoryBudget`, `metrics::Observer`, `Error`/`SendError`, `ErrorCode`.
+- [weftmux-hyper](docs/llm/hyper.md): `Forwarder`, `error_status`, `UpstreamProxy`, `serve`, `ProxyBody`, `boxed`, `status_response`.
+- [weftmux-cluster](docs/llm/cluster.md): `Node` and its builder, `Admit`, `ClientPool`, `Membership`/`ChitchatMembership`/`MemoryNetwork`, `ClusterKey`, revocation, metrics, security checklist.
+
+## Examples
+
+- [crates/weftmux-hyper/examples/](crates/weftmux-hyper/examples/): `reverse_server` (edge), `tunnel_client` (origin agent), `demo_upstream` (a local service with a WebSocket echo).
+- [crates/weftmux-cluster/examples/](crates/weftmux-cluster/examples/): `cluster_node` and `cluster_client`, a three-node cluster on localhost.
+
+## Optional
+
+- [README.md](README.md): status, how to run the examples, and build and test commands.
+- [spec/WEFT-1.md](spec/WEFT-1.md): the normative protocol rules, with IDs that tests cite.
+- [DESIGN.md](DESIGN.md): protocol design and rationale. Its section 9 API listing is an early sketch; the source and the guides above are current.
+- [CHANGELOG.md](CHANGELOG.md): what each release contains.

@@ -761,11 +761,13 @@ while let Some(inbound) = incoming.next().await {
         Err(e) => { tracing::warn!(error = %e, "connection ended"); break; }
     };
     let upstream = upstream.clone();
+    let proxy = proxy.clone();   // weftmux_hyper::UpstreamProxy
     tokio::spawn(async move {
         if responder.is_tunnel() {
-            // weftmux-hyper: send the upgrade upstream, accept_tunnel with its 101,
-            // then copy bytes both ways between the Tunnel and hyper's Upgraded.
-            return weftmux_hyper::proxy_tunnel(request, responder, &upstream).await;
+            // UpstreamProxy::handle sends the upgrade upstream, accepts the tunnel
+            // with its 101, then copies bytes both ways between the Tunnel and
+            // hyper's Upgraded.
+            return proxy.handle(Inbound { request, responder }).await;
         }
         let response = match upstream.call(request).await {
             Ok(response) => response.map(|body| body.map_err(BoxError::from).boxed()),
@@ -783,7 +785,7 @@ while let Some(inbound) = incoming.next().await {
 - Cancellation: dropping the `send_request` future before the head is written leaves no trace: no stream ID is used and nothing is HPACK-encoded. After that, it sends RST\_STREAM (`CANCEL`). Dropping a `RecvBody` follows the rules in section 8.
 - If the `Connection` is dropped, the transport closes and every handle returns an error.
 - `weftmux-proto` and `weftmux-core` use `#![forbid(unsafe_code)]`. `weftmux-proto` also denies `unwrap`, `expect`, and unchecked indexing in the decode path through clippy lints, since all input there is untrusted. The `zstd` crate wraps C code; the body-decoder fuzz target covers it.
-- Features in `weftmux-core`: `zstd` (default on), `tunnel` (default on), `tracing` (default on).
+- `weftmux-core` has one feature, `zstd` (default on). Tunnels are always built in, and a connection turns them off with `Config::enable_tunnels`; tracing through the `tracing` crate is always on.
 - `weftmux-hyper` adds `Forwarder`, which implements both `tower::Service` and `hyper::service::Service`, forwards requests over one or more `Handle`s with the retry loop above, and turns Upgrade and CONNECT requests into tunnels joined to hyper's upgraded connection. It also adds `serve`, which answers an `Incoming` with any `tower::Service`, and `UpstreamProxy`, which proxies inbound requests, tunnels included, to an HTTP/1.1 upstream. (A newtype is needed because Rust's orphan rule forbids implementing `tower::Service` for `Handle` outside `weftmux-core`.)
 
 **Config.** `Config::builder()` exposes every field in the tables in sections 3, 7, 8, and 10, plus `enable_tunnels`, `split_cookies`, `sensitive_headers`, `compressible_types`, `should_compress`, `max_pending_opens`, and `memory_budget` (a shared `MemoryBudget` handle, section 10). `build()` validates ranges and rejects combinations that would break the protocol or the memory budget. Examples: a window of 0, or a connection window smaller than the stream window. `max_head_size` may exceed `max_frame_size - 16`: the defaults are 16,384 for both, and a sender caps heads at `min(MAX_HEAD_SIZE, MAX_FRAME_SIZE - 16)` anyway (section 7).
@@ -1273,6 +1275,12 @@ Each decision below is a proposal. Change any of them before implementation star
 - A QUIC transport, which would remove TCP head-of-line blocking.
 
 ## 15. Changes
+
+**v0.4.7: found while writing the agent guides**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Section 9 sketch | The client-side example called `weftmux_hyper::proxy_tunnel`, and `weftmux-core` listed `tunnel` and `tracing` features | The example uses `UpstreamProxy::handle`, and `zstd` is listed as the only feature | Neither the function nor the two features exist; the sketch had not followed the implementation |
 
 **v0.4.6: found by CI**
 

@@ -1,0 +1,27 @@
+[package]
+name = "weftmux-docs-check"
+description = "Compiles and runs the code in docs/llm/ as doctests; never published"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Everything is a dev-dependency: the crate has no code of its own, only
+# doctests taken from the guides, which may use whatever a reader would.
+[dev-dependencies]
+weftmux-core.workspace = true
+weftmux-hyper.workspace = true
+weftmux-cluster = { workspace = true, features = ["gossip", "zstd"] }
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["full"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+axum = { version = "0.8", default-features = false, features = ["tokio"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

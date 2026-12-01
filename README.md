@@ -7,6 +7,7 @@ weftmux implements `WEFT/1` (Weft for short), a protocol that carries HTTP messa
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): the five implementation phases.
 - [CHANGELOG.md](CHANGELOG.md) and [BENCHMARKS.md](BENCHMARKS.md): what each release contains, and the recorded performance baseline.
 - [RELEASING.md](RELEASING.md): how a release is cut and published.
+- [llms.txt](llms.txt) and [docs/llm/](docs/llm/): guides for using the library, written for AI coding agents, with code that is compiled against the crates.
 
 ## Status
 
@@ -64,6 +65,7 @@ WEFT_CHAOS_SEEDS=1000 cargo test -p weftmux-core --test chaos --release         
 cargo test -p weftmux-core --test security --test memory -- --nocapture         # attacks and memory, with measured peaks
 cargo test -p weftmux-proto --test zstd_contexts -- --nocapture                 # zstd context sizes
 cargo test -p weftmux-cluster --test exit_criteria -- --nocapture             # the cluster's M10 bar
+cargo test -p weftmux-docs-check                                                # the code in docs/llm/ (also part of --workspace)
 cargo bench -p weftmux-proto && cargo bench -p weftmux-core                         # benchmarks (BENCHMARKS.md)
 cargo deny check
 ```

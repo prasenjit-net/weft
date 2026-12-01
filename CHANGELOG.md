@@ -2,6 +2,17 @@
 
 All notable changes to the weftmux crates. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the crates follow [Semantic Versioning](https://semver.org/). Until 1.0, a minor version may break the API.
 
+## [Unreleased]
+
+### Added
+
+- Guides for AI coding agents: `llms.txt` and `docs/llm/` (concepts, recipes, API references for the three main crates, and rules and troubleshooting). Their code is compiled, and run where it can be, by the unpublished `weftmux-docs-check` crate, so `cargo test --workspace` fails when a guide falls out of step with the API.
+
+### Fixed
+
+- `weftmux-hyper`: the `reverse_server` example now skips draining connections when routing, as its documentation said; before, it skipped only closed ones, so new requests could reach a connection that would refuse them.
+- `weftmux-hyper`: `Forwarder::forward`'s documentation lists 504, which timeouts produce.
+
 ## [0.1.0-alpha.1] - 2026-12-01
 
 A pre-release of the code that becomes 0.1.0, published to claim the crate names: `weftmux-proto`, `weftmux-core`, `weftmux-hyper`, `weftmux-cluster`, and `weftmux`, a new umbrella crate that re-exports the others (the cluster behind the `cluster` and `gossip` features). Everything listed under 0.1.0 below is included, and `weftmux-cluster` as described there. The API may still change before 0.1.0.

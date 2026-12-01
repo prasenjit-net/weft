@@ -73,7 +73,8 @@ impl Forwarder {
     }
 
     /// Forwards one request and returns the response to send the browser.
-    /// Never fails: Weft errors become 431, 501, 502, or 503 responses.
+    /// Never fails: Weft errors become 431, 501, 502, 503, or 504 responses
+    /// (see [`error_status`]).
     pub async fn forward<B>(&self, mut req: Request<B>) -> Response<ProxyBody>
     where
         B: Body + Send + 'static,

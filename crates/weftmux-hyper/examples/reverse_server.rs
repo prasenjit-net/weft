@@ -84,7 +84,7 @@ async fn main() -> std::io::Result<()> {
         clients
             .iter()
             .rev()
-            .filter(|h| !h.is_closed())
+            .filter(|h| !h.is_draining())
             .cloned()
             .collect()
     });

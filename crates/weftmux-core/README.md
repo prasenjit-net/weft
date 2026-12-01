@@ -37,4 +37,6 @@ The library does not authenticate the peer. Run it over TLS with client certific
 
 For hyper servers and clients, see [`weftmux-hyper`](../weftmux-hyper). [DESIGN.md](https://github.com/prasenjit-net/weft/blob/main/DESIGN.md) describes the protocol, its limits, and the measured memory budget.
 
+AI coding agents: see [llms.txt](https://github.com/prasenjit-net/weft/blob/main/llms.txt) for guides, recipes, and an API reference.
+
 Licensed under either of Apache License 2.0 or MIT, at your option.
