@@ -4,9 +4,9 @@ This file holds the protocol's normative rules, each with a stable ID that tests
 
 MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119 and RFC 8174.
 
-**How tests cite rules.** A test named `w_frame_03_...` checks rule `W-FRAME-03`. A rule ending in `-00` covers the shared test vectors of its area. The "Checked by" column names the test file, or the phase that will add the test. Rules are added as phases implement them; this version covers phases 1 to 3: the wire format, heads, and bodies (DESIGN.md sections 3, 4, 6, and 7); streams, flow control, shutdown, and abuse limits (sections 3, 5, 8, and 10); and tunnels (section 6).
+**How tests cite rules.** A test named `w_frame_03_...` checks rule `W-FRAME-03`. A rule ending in `-00` covers the shared test vectors of its area. The "Checked by" column names the test file, or the phase that will add the test. Rules are added as phases implement them; this version covers phases 1 to 5: the wire format, heads, and bodies (DESIGN.md sections 3, 4, 6, and 7); streams, flow control, shutdown, and abuse limits (sections 3, 5, 8, and 10); tunnels (section 6); and the cluster (section 11).
 
-Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `hpack-rfc7541.txt` (RFC 7541 appendix C, extracted from the RFC text).
+Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4), `hpack-rfc7541.txt` (RFC 7541 appendix C, extracted from the RFC text), and `placement.txt` (DESIGN.md section 11, with the algorithm written out).
 
 ## Connection setup (CONN)
 
@@ -109,6 +109,26 @@ Vectors live in [`vectors/`](vectors/): `frames.txt` (DESIGN.md section 4) and `
 | W-ADM-04 | Neither side opens a stream before admission completes: the node until it has sent PLACEMENT, the client until it has received it. Before PLACEMENT the node MAY send WINDOW\_UPDATE on stream 0, PING, and GOAWAY; any other frame is a connection error (`PROTOCOL_ERROR`). Admission MUST complete within the handshake timeout. | 11 | `weft-core` `tests/admission.rs` |
 | W-ADM-05 | After admission, a second HELLO, a HELLO sent by the node, or a PLACEMENT sent by the client is a connection error (`PROTOCOL_ERROR`). A side that did not negotiate admission ignores both frame types. | 11 | `weft-core` `tests/admission.rs` |
 | W-ADM-06 | A node refuses admission with GOAWAY: `ADMISSION_FAILED` when the client must authenticate again (refused by the `Admit` hook, revoked, an unknown HELLO version, or over its connection caps), `ENHANCE_YOUR_CALM` when the client should back off (admission rate or memory). | 11 | `weft-core` `tests/admission.rs`, `weft-cluster` `tests/admission.rs` |
+
+## Cluster (CLU)
+
+These rules bind every node of one cluster and every client pool, so that nodes from different releases, or another implementation, agree. Rules about one node's local policy (timers, limits) say SHOULD.
+
+| ID | Rule | DESIGN.md | Checked by |
+| --- | --- | --- | --- |
+| W-CLU-00 | The vectors in `vectors/placement.txt` give the placement and view digest for their candidates exactly. | 11 | `weft-cluster` `tests/placement.rs` |
+| W-CLU-01 | A client's placement is computed from the candidates (live nodes that are not draining, accept clients, and have capacity above 0) by weighted rendezvous hashing over the client ID, as `vectors/placement.txt` defines for version 1. Every node computes it the same way. | 11 | `placement.rs`, `tests/placement.rs` |
+| W-CLU-02 | The placement takes the best-ranked node of each zone in rank order until every zone is used, then continues in rank order, up to `min(pool_size, max_connections)` nodes. | 11 | `placement.rs` |
+| W-CLU-03 | The view digest is the first 8 bytes of SHA-256 over the algorithm version and the candidates sorted by node ID (ID, zone, capacity), as `vectors/placement.txt` defines. It carries no time and no order. | 11 | `placement.rs`, `tests/placement.rs` |
+| W-CLU-04 | Each node advertises the placement versions it supports, and every node computes with the lowest of the newest versions the live nodes advertise. A release that adds a version MUST still support the previous one. | 11 | `placement.rs`, `tests/placement.rs` |
+| W-CLU-05 | A join token is an expiry plus an HMAC-SHA256 under the cluster key over the client ID, session ID, and expiry, and over the SHA-256 of the client's certificate when it presented one. A node accepts it under the current or previous key, until `token_skew` past its expiry, and a certificate-bound token only with the same certificate. A valid token never overrides the revocation list. | 11 | `token.rs`, `tests/admission.rs`, `tests/failures.rs` |
+| W-CLU-06 | A PLACEMENT never lists the node that sends it, and carries `RELEASE` when that node is not in the placement by its own view. Such a node closes the connection gracefully only once the directory shows the client admitted on `min(2, |P|)` nodes of the placement, never on a timer alone. A node sends a fresh PLACEMENT whenever the placement or its view changes, and before the join token expires. | 11 | `tests/admission.rs` |
+| W-CLU-07 | A revocation names a client ID or one session. Every node checks it at admission and on every join token, closes matching connections with GOAWAY `ADMISSION_FAILED`, and publishes known entries again under its own name, so an entry outlives the node that issued it. Session entries expire after `join_token_ttl + token_skew`. | 11 | `revoke.rs`, `tests/failures.rs` |
+| W-CLU-08 | Of two live sessions with one client ID, the one first admitted most recently wins, ties broken by the larger session ID; nodes close the other's connections with two-phase GOAWAY `SESSION_DISPLACED` and revoke that session. A displaced client pool does not reconnect. Unless `duplicate_client_ids` is `Allow`. | 11 | `directory.rs`, `tests/failures.rs` |
+| W-CLU-09 | The edge removes `weft-hop`, `weft-deadline`, and `weft-route` from every request it receives, and nodes accept them only on peer links. A request with `weft-hop` is never forwarded again: a node that does not hold its route refuses it with `REFUSED_STREAM`, and a holder removes the three headers before sending it to the client. Tunnels are relayed hop by hop. | 11 | `tests/forwarding.rs` |
+| W-CLU-10 | `weft-deadline` is the time left until the response head, in milliseconds. No hop queues, forwards, or retries a request whose deadline has passed; the first node answers 504, and a holder resets the stream toward its client with `CANCEL`. After the head, the body is not bound by the deadline. | 11 | `tests/forwarding.rs` |
+| W-CLU-11 | A refused attempt is retried at another holder only if its body can be replayed, up to `forward_attempts`; then the first node answers 502, or 503 if every attempt was `Overloaded`. A node SHOULD choose holders by power of two choices on streams in flight, preferring a local holder within `local_slack`. | 11 | `tests/forwarding.rs` |
+| W-CLU-12 | A client pool applies its first PLACEMENT at once. Later it adopts a new view when two connections report it, when one has reported it unchanged for `placement_dwell`, or when no connection reports the adopted view any more; it changes its set of nodes at most once per `placement_dwell` otherwise. It closes a connection only to stay within `max_connections`, and never its last one. | 11 | `tests/placement.rs`, `tests/exit_criteria.rs` |
 
 ## HPACK (HPACK)
 

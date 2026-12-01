@@ -9,14 +9,14 @@ Weft carries HTTP messages over one persistent, multiplexed, compressed TCP conn
 
 ## Status
 
-Phase 4 of 5: the core crates (`weft-proto`, `weft-core`, `weft-hyper`) are hardened and versioned 0.1.0, ready to publish once the crate names are settled (`weft-core` is taken on crates.io; see DESIGN.md open question 6). `weft-cluster` is a placeholder until phase 5.
+All five phases are implemented. The core crates (`weft-proto`, `weft-core`, `weft-hyper`) are hardened and versioned 0.1.0, ready to publish once the crate names are settled (`weft-core` is taken on crates.io; see DESIGN.md open question 6). `weft-cluster` is implemented and tested in one process with a simulated network, and is not part of the 0.1.0 release.
 
 | Crate | What it is | Status |
 | --- | --- | --- |
 | `weft-proto` | Sans-IO codecs and state: frames, settings, cluster admission payloads, HPACK, HTTP head mapping and validation, zstd bodies, stream grammar, flow-control windows, abuse counters | 0.1.0 |
 | `weft-core` | tokio driver: handshake, streams, flow control, shutdown, Upgrade and CONNECT tunnels, `Handle`, `Incoming`, `Responder`, `RecvBody`, `Tunnel`, `ReplayBody`, `MemoryBudget` | 0.1.0 |
 | `weft-hyper` | `Forwarder` (browser side), `UpstreamProxy` and `serve` (service side), examples | 0.1.0 |
-| `weft-cluster` | Cluster admission, placement, pools, forwarding | Phase 5 |
+| `weft-cluster` | `Node` (admission, placement, join tokens, revocation, peer links, forwarding), `ClientPool`, `Membership` over `chitchat` gossip | Unreleased |
 
 ## Trying it
 
@@ -30,6 +30,16 @@ cargo run -p weft-hyper --example tunnel_client    # dials :7000, proxies to :30
 
 Then `curl http://127.0.0.1:8080/hello`, or open a WebSocket to `ws://127.0.0.1:8080/ws`, which the demo upstream echoes. The requests travel over the one connection the tunnel client dialed out.
 
+A three-node cluster, in five terminals:
+
+```sh
+cargo run -p weft-cluster --example cluster_node -- 1     # and 2, and 3
+cargo run -p weft-cluster --example cluster_client -- demo/1
+curl http://127.0.0.1:8002/demo/hello                    # any node: 8001 to 8003
+```
+
+The client connects through node 1, then to its placement. Stop a node and it stays reachable through the others.
+
 ## Building and testing
 
 Requires Rust 1.88 or later.
@@ -41,6 +51,7 @@ PROPTEST_CASES=10000 cargo test -p weft-proto --release                      # l
 WEFT_CHAOS_SEEDS=1000 cargo test -p weft-core --test chaos --release         # hostile-I/O run
 cargo test -p weft-core --test security --test memory -- --nocapture         # attacks and memory, with measured peaks
 cargo test -p weft-proto --test zstd_contexts -- --nocapture                 # zstd context sizes
+cargo test -p weft-cluster --test exit_criteria -- --nocapture             # the cluster's M10 bar
 cargo bench -p weft-proto && cargo bench -p weft-core                         # benchmarks (BENCHMARKS.md)
 cargo deny check
 ```

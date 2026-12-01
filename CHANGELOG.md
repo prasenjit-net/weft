@@ -26,14 +26,24 @@ The first release of `weft-proto`, `weft-core`, and `weft-hyper`, implementing `
 - `MemoryBudget`, shared across connections, turning memory pressure into backpressure.
 - `metrics::Observer` callbacks and tracing spans.
 
+- Cluster admission inside the handshake (`admission::connect`, `admission::accept`), and the handle methods the cluster layer needs: `graceful_shutdown_with`, `close`, `peer_goaway_code`, `in_flight`, `is_draining`, `send_placement`, and `placements`.
+
 ### weft-hyper
 
 - `Forwarder`: a hyper and tower service that forwards browser requests over Weft, retries refused requests on another connection with the body replayed, maps failures to HTTP statuses, and joins Upgrade and CONNECT requests to tunnels.
 - `UpstreamProxy` and `serve`: answer requests arriving over Weft from an HTTP/1.1 upstream or any tower service.
 - Examples: `reverse_server`, `tunnel_client`, and `demo_upstream`.
 
+### weft-cluster (not released with 0.1.0)
+
+- `Node`: admission through an `Admit` hook, with join tokens, revocation, duplicate-ID displacement, admission rate limiting, and memory-based refusal; deterministic placement with landing-connection release; peer links; forwarding with replay, deadlines, and power-of-two-choices load balancing; tunnels relayed hop by hop; metrics.
+- `ClientPool`: bootstrap, parallel dials, the view-agreement rule, make-before-break, backoff with full jitter, and a merged `incoming()`.
+- `Membership` with `ChitchatMembership` (feature `gossip`) and `MemoryNetwork` for tests.
+- Examples: `cluster_node` and `cluster_client`.
+
 ### Quality
 
 - Vectors for every frame in DESIGN.md section 4 and RFC 7541 appendix C; property, model-based, chaos-I/O, interop, security, and memory tests.
 - Five fuzz targets, including a whole connection fed arbitrary bytes, with a committed corpus. Before release they ran for more than 25 CPU-hours with no findings.
 - Criterion benchmarks with a recorded baseline (BENCHMARKS.md).
+- A multi-node cluster harness in one process, with placement vectors, membership changes, failures, partitions, reconnect storms, skewed clocks, and the M10 bar.

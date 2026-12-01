@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
+readme = "README.md"
 # Not published with the 0.1.0 core crates; see CHANGELOG.md.
 publish = false
 
@@ -35,8 +36,17 @@ zstd = ["weft-core/zstd"]
 
 [dev-dependencies]
 http-body-util.workspace = true
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 chitchat = { workspace = true }
+
+[[example]]
+name = "cluster_node"
+required-features = ["gossip"]
+
+[[example]]
+name = "cluster_client"
 
 [lints]
 workspace = true

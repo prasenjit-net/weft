@@ -897,7 +897,7 @@ A server cannot afford every connection's worst case at once: 1,000 client conne
   - landing connections not yet released, by age;
   - sessions displaced and revocations enforced;
   - peer links per node pair and their share of the stream limit in use;
-  - the age of the newest gossip update from each node, as a measure of directory staleness.
+  - the time since the directory last saw a change from each node, as a measure of directory staleness.
 
 ## 11. Clustering and client placement
 
@@ -997,8 +997,10 @@ Nodes send a fresh PLACEMENT on stream 0 whenever P changes (a node joins, leave
 - After its first PLACEMENT, it dials every listed node in parallel, each after a small random delay, and presents the join token. Each of those connections also goes through admission and returns the same P, minus that node.
 - The pool is usable as soon as one connection is admitted.
 - PLACEMENT carries no clock time, because node clocks differ. The client applies its first PLACEMENT at once. After that, it adopts a new `view_id` when two of its connections have reported it, or when one connection has reported it unchanged for `placement_dwell` (default 30 s). One node with a stale or early view therefore cannot move the client on its own.
-- It changes its set of nodes at most once per `placement_dwell`, except to replace a connection that failed.
-- Changes are make-before-break: dial new nodes first, then gracefully close connections to nodes no longer in P. The client never closes its last admitted connection.
+- It changes its set of nodes at most once per `placement_dwell`, except to replace a connection that failed, or when no connection reports the adopted view any more: a dead view is replaced at once by the one the connections agree on.
+- Changes are make-before-break: the client dials new nodes first, and each node that its own view no longer places releases its connection by the landing rule above, once the client is admitted on `min(2, |P|)` nodes of P. The client closes a connection itself only to stay within `max_connections`, and never its last one. A node whose view still places it, because that view is stale or across a partition, keeps serving the client until views agree.
+- A node that admits the client and releases it at once is not dialed again until a backoff passes, so a client with a stale view does not loop.
+- The pool learns which node each connection reaches: a direct address names its node, and a connection through the bootstrap address reaches the one placed node its PLACEMENT leaves out. It closes extra connections to one node beyond the `connections` asked for.
 - A failed node is redialed with exponential backoff and full jitter (1 s to 60 s) until a newer PLACEMENT drops it.
 - If every connection is lost, the client dials its cached direct addresses and the bootstrap address in parallel, and the first admitted connection wins.
 - The total never exceeds the client's `max_connections` (default 8).
@@ -1033,18 +1035,18 @@ A client ID names one client instance. A misconfigured deployment, or an old pro
 
 **Directory and forwarding**
 
-- Each node publishes through gossip the client sessions it holds, the routes they serve, and a load summary. Rust crates to evaluate are `chitchat` and `foca`. Membership sits behind a trait, so Kubernetes endpoints or etcd can replace gossip.
+- Each node publishes through gossip the client sessions it holds, counting only connections that can still take requests, the routes they serve, the route's `request_timeout`, and a load summary. A session with no usable connection left is withdrawn. Membership is `chitchat` (D33) behind a trait, so Kubernetes endpoints or etcd can replace gossip.
 - Placement is deterministic, so a node can work out which nodes should hold a client even before gossip catches up.
 - **Choosing a holder.** A request for route R goes to one of the client sessions serving R, chosen by "power of two choices": pick two holders at random and use the one with fewer streams in flight. Local connections are counted exactly. For a holder on another node, the node uses the in-flight count from that node's gossip load summary, plus what it has forwarded there since. A local holder wins ties, and keeps winning unless it has more than `local_slack` (default 25%) more streams in flight than the other choice. Most requests therefore still avoid a hop, but a client instance that holds more connections than its peers does not get more traffic for it.
 - If a local connection cannot take the request (its peer's stream limit is reached and the request fails with `Overloaded`), the node forwards the request instead. That counts as one attempt.
-- Forwarded requests carry an internal `weft-hop` header naming the first node. A node never forwards a request that already has one. If it no longer holds R, it refuses the stream with `REFUSED_STREAM`, which is retryable, and the first node tries the next holder. After `forward_attempts` (default 2) the first node answers 502, or 503 if every attempt was `Overloaded`.
+- Forwarded requests carry an internal `weft-hop` header naming the first node, and `weft-route` naming the route it chose the holder for. A node never forwards a request that already has `weft-hop`. If it no longer holds R, it refuses the stream with `REFUSED_STREAM`, which is retryable, and the first node tries the next holder, skipping that node's other holders of R. Holders on a draining node are chosen only when no other holder serves R. After `forward_attempts` (default 2) the first node answers 502, or 503 if every attempt was `Overloaded`.
 - **Replay.** Before forwarding, the first node wraps the body in a `ReplayBody` that keeps up to `replay_buffer` (default 64 KiB). A refused forward is retried only if its body can be replayed; otherwise the first node answers 502. No request is ever sent twice to a peer that may have acted on it.
-- **Deadlines.** The first node gives each request a deadline: `request_timeout` (default 60 s, which a route can override through the `Admit` hook's `Admission`), or a shorter one the edge supplies.
+- **Deadlines.** The first node gives each request a deadline: `request_timeout` (default 60 s, which a route can override through the `Admit` hook's `Admission`, published in the directory so a first node without a local holder knows it), or a shorter one the edge supplies. A failure seen once the deadline has passed counts as the deadline.
   - The deadline covers the time until the response head arrives. After that, the body streams under the normal flow-control and stall rules, so long downloads and server-sent events are not cut.
   - Forwarded requests carry the remaining time in an internal `weft-deadline` header, in milliseconds. It is a duration, not a clock time, so node clocks do not matter. Each hop subtracts the time it spent.
   - No hop queues, forwards, or retries a request whose deadline has passed. When the deadline passes while waiting for a response head, the node resets the stream toward the client with `CANCEL` and answers 504.
   - For tunnels, the deadline covers only the wait for the tunnel to be accepted.
-- The edge strips `weft-hop` and `weft-deadline` from every browser request, and nodes accept them only on peer links. The holder removes both before it sends the request to the client.
+- The edge strips `weft-hop`, `weft-deadline`, and `weft-route` from every browser request, and nodes accept them only on peer links. The holder removes them before it sends the request to the client.
 - Tunnels are forwarded the same way: the first node opens a tunnel to the holder, which opens one to the client, and bytes are relayed.
 - Requests are never forwarded through a message queue. Bodies must stream, tunnels need a live byte stream, backpressure must reach the sender, and a queue's redelivery could run a non-idempotent request twice. A message bus is fine for control-plane events, if you already run one.
 
@@ -1101,15 +1103,17 @@ A client ID names one client instance. A misconfigured deployment, or an old pro
 
 ```rust
 // ---- node (server side) ----------------------------------------------
-let node = weft_cluster::Node::builder()
-    .node_id("edge-3")
+let mut gossip = GossipConfig::new("edge-3", "10.0.1.13:7946".parse()?);
+gossip.seeds = vec!["10.0.1.11:7946".into(), "10.0.2.12:7946".into()];
+let node = weft_cluster::Node::builder("edge-3")
     .zone("eu-west-1b")
     .client_address("edge-3.example.net:7443", "edge-3.example.net") // sent in PLACEMENT
-    .peer_listener(peer_listener, peer_tls)          // internal port, cluster mTLS
-    .seeds(["10.0.1.11:7946", "10.0.2.12:7946"])     // gossip seeds
+    .peer_address("10.0.1.13:7444")                  // internal port, cluster mTLS
+    .membership(ChitchatMembership::start(gossip).await?)
+    .peer_dialer(|node_id, address| dial_mtls(node_id, address))
     .cluster_key(key)                                // signs join tokens
     .admit(MyAdmit)                                  // checks identity, returns routes
-    .start().await?;
+    .start()?;
 
 loop {                                               // public client listener
     let (tcp, _) = client_listener.accept().await?;
@@ -1117,9 +1121,12 @@ loop {                                               // public client listener
     let tls = client_tls.clone();
     tokio::spawn(async move {
         let io = tls.accept(tcp).await?;
-        node.serve_client(io).await                  // handshake, admission, registration
+        let identity = TransportIdentity::verified(cert_name(&io), Some(cert_der(&io)));
+        node.serve_client(io, identity).await        // handshake, admission, registration
     });
 }
+// The peer listener is the same, with node.serve_peer(io, identity), where
+// identity names the dialing node as the cluster CA verified it.
 
 // In the browser-facing service: use a local connection, or forward to a node that has one.
 let response = node.send_request(&route_key, req).await?;
@@ -1238,6 +1245,8 @@ Each decision below is a proposal. Change any of them before implementation star
 | D30 | A process-wide memory budget from which connection credit is granted | Overload becomes backpressure, not failure, and a node's memory is bounded no matter how many clients connect | Per-connection limits only. Rejected: 1,000 connections × 58 MiB. |
 | D31 | Peer links have their own settings profile, up to 4 links per node pair, replaced make-before-break | One link no longer caps forwarding at 1,000 streams between two nodes | A separate transport for forwarding. Rejected: a second protocol. |
 | D32 | Revocation list in gossip; the newer of two sessions with one client ID displaces the older | Revocation takes effect in seconds without a shared store; duplicate IDs surface as an error instead of silent traffic splitting | Short token lifetimes alone. Rejected: admitted connections outlive tokens. |
+| D33 | Membership with `chitchat`, behind the `Membership` trait, with an in-process simulated network for tests | `chitchat` replicates each node's key-value state by anti-entropy and detects failures, which is the directory's whole need; it is MIT-licensed, ships an in-memory transport, and already uses our zstd. `foca` is MPL-2.0, outside the license policy, and only tracks membership, so the directory would need its own dissemination | `foca` with its own broadcasts, or etcd, if gossip's convergence time or state size becomes the limit (D23) |
+| D34 | Nodes release client connections; a client closes one only to stay within `max_connections` | Only a node's own view decides whether it is in a client's placement, so a client never hangs up on the far side of a partition or on a node its stale view left out; the landing rule already makes releases make-before-break | The client closes connections its adopted view leaves out (v0.4). Rejected after the partition and drain tests: one side's view cut clients off from the other side |
 
 **Open questions for you**
 
@@ -1264,6 +1273,21 @@ Each decision below is a proposal. Change any of them before implementation star
 - A QUIC transport, which would remove TCP head-of-line blocking.
 
 ## 15. Changes
+
+**v0.4.4: findings from implementing the cluster (phase 5)**
+
+| Area | Before | Now | Why |
+| --- | --- | --- | --- |
+| Admission API | Unspecified | `weft_core::admission`: `connect` sends HELLO with the SETTINGS and resolves on PLACEMENT; `accept` reads HELLO inside the handshake and returns a pending admission that the node admits or refuses (section 11, W-ADM-03 to 06) | The node's driver must not start, and nothing may be read after HELLO, until the `Admit` hook decides |
+| Forwarding headers | `weft-hop`, `weft-deadline` | Also `weft-route`, stripped and accepted like the others (section 11, W-CLU-09) | The holder must know which route the first node chose it for |
+| Route timeouts | The `Admission` override was known only to the holder | Published with the session in the directory (section 11) | A first node without a local holder used the 60 s default; found by the deadline test |
+| Releasing connections | The client closed connections its adopted view left out | Nodes release them; the client closes one only for `max_connections` (D34) | In the partition test the client hung up on one side; in the drain test a client fell to one connection |
+| Agreement rule | The rate limit always applied | A view no connection reports any more is replaced at once (section 11, W-CLU-12) | After a node restarted, the rate limit held a dead view, and the client looped on a node that kept releasing it |
+| Bootstrap connection | Its node was unknown | The pool works it out from placements and remembers it, and closes duplicate connections to one node (section 11) | A view change made the pool dial the bootstrap node directly a second time |
+| Directory entries | All connections counted while a node released them | Only usable ones; a refusing node is skipped for the rest of the request; draining nodes are used last (section 11) | Requests failed while a node drained |
+| Peer-link API | `peer_listener(listener, tls)` on the builder | `Node::serve_peer(io, identity)`, with the identity the TLS layer verified, and a `peer_dialer` (section 11 API sketch) | TLS stays the caller's, as on the client port |
+| Membership | `chitchat` or `foca`, to evaluate | `chitchat` (D33) | `foca`'s license is outside the policy, and it does not replicate state |
+| Staleness metric | Age of the newest gossip update | Time since the directory last saw a change from each node (section 10) | Gossip libraries do not expose heartbeat ages uniformly |
 
 **v0.4.3: findings from hardening (phase 4)**
 

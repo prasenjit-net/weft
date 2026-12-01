@@ -297,6 +297,26 @@ main ── phase/1-wire-codecs ── phase/2-connection-engine ── phase/3-
 
 **Risks.** Gossip library fit is the largest unknown. The directory is behind a trait from the start, and a static, file-based membership implementation is built first so every other test can run without gossip.
 
+**As built.**
+
+- **Core changes.** Admission lives in `weft-core` (`admission::connect` and `admission::accept`), with handle methods for the cluster: `graceful_shutdown_with`, `close`, `peer_goaway_code`, `in_flight`, `is_draining`, `send_placement`, and `placements`.
+- **Membership.** Gossip is `chitchat` (DESIGN.md D33). In place of the planned static, file-based membership, `MemoryNetwork` simulates gossip in process: rounds, failure timeouts, one-way cuts, and partitions. It covered the same need, letting every other test run without gossip, and it can also make views diverge. One test runs real `chitchat` over its in-memory transport.
+- **Harness.** Nodes, clients, and the load balancer talk over an in-memory fabric whose partitions stall connections, as TCP does. All tests run under paused time, so a 30-second dwell costs nothing.
+- **Design changes.** Implementing and testing changed the design in ten places, recorded in DESIGN.md v0.4.4 and decisions D33 and D34. The main ones:
+  - a `weft-route` header;
+  - route timeouts carried in the directory;
+  - nodes, not clients, releasing connections;
+  - a dead view adopted at once;
+  - bootstrap connections identified;
+  - draining and refusing nodes avoided.
+- **Exit criteria, all met:**
+  - **Losing any node.** `tests/exit_criteria.rs` kills or drains each of five nodes in turn, then restarts it, under continuous traffic. Measured: no failed requests in about 8,500, no client below two connections, and one full authentication per client.
+  - **Forwarding retries.** `tests/forwarding.rs`: a stale directory is refused and retried, a refused body is replayed below the limit and not above it, deadlines expire at each hop, and peer links grow and are replaced.
+  - **Reconnect storm.** `tests/failures.rs`: 24 clients reconnecting at once to a restarted node are admitted within its rate limit (10 per second here), and the excess is told to back off.
+  - **No re-authentication.** Every membership test asserts one full authentication per client.
+- **Examples.** `cluster_node` and `cluster_client` run a three-node cluster on localhost over TCP and UDP gossip.
+- **Not done.** Opening extra links to one client when a single connection is the bottleneck (`connections` above 1) is not implemented: placements always ask for 1. Peer links do grow when busy.
+
 ## Decisions this plan takes on open questions
 
 The design leaves some questions open (DESIGN.md section 14). Until they are answered, the plan proceeds with these defaults, all of which are cheap to change:

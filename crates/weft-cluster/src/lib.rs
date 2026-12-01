@@ -44,3 +44,8 @@ pub use pool::{ClientPool, PoolBuilder, PoolConnection, PoolError, PoolIncoming,
 pub use revoke::Revocation;
 pub use token::{Clock, ClusterKey, JoinTokens, SystemClock, TokenError};
 pub use util::{BoxIo, Io};
+
+/// The README's examples, compiled as doctests.
+#[cfg(all(doctest, feature = "gossip"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
