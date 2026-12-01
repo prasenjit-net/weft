@@ -88,7 +88,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   fuzz-smoke:
-    name: Fuzz smoke (30 s per target)
+    name: Fuzz smoke (60 s per target)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -108,5 +108,5 @@ jobs:
             # so it does not default to musl, whose std is not installed.
             cargo +nightly fuzz run --target x86_64-unknown-linux-gnu \
               "$target" "corpus/$target" "seeds/$target" -- \
-              -max_total_time=30 -rss_limit_mb=2048 -timeout=10
+              -max_total_time=60 -rss_limit_mb=2048 -timeout=10
           done

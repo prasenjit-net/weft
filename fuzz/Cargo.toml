@@ -12,6 +12,9 @@ libfuzzer-sys = "0.4"
 bytes = "1"
 http = "1"
 weft-proto = { path = "../crates/weft-proto" }
+weft-core = { path = "../crates/weft-core" }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt", "time", "io-util", "macros", "test-util"] }
 
 # One binary per target; see README.md for how to run them.
 [[bin]]
@@ -38,6 +41,13 @@ bench = false
 [[bin]]
 name = "body_decoder"
 path = "fuzz_targets/body_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "connection"
+path = "fuzz_targets/connection.rs"
 test = false
 doc = false
 bench = false
